@@ -7,6 +7,10 @@ export default defineConfig(({ mode }) => {
   Object.assign(process.env, env)
 
   return {
+    server: {
+      host: '0.0.0.0',
+      port: 3000,
+    },
     plugins: [
       react(),
       {

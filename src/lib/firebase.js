@@ -11,11 +11,32 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 }
 
-// Initialize Firebase without analytics/measurementId for optimal bundle size
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig)
+const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId
+)
 
-export const auth = getAuth(app)
-export const githubProvider = new GithubAuthProvider()
-export const db = getFirestore(app)
+let app = null
+let auth = null
+let githubProvider = null
+let db = null
 
+if (isFirebaseConfigured) {
+  try {
+    // Initialize Firebase without analytics/measurementId for optimal bundle size
+    app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig)
+    auth = getAuth(app)
+    githubProvider = new GithubAuthProvider()
+    db = getFirestore(app)
+  } catch (err) {
+    console.warn('Firebase initialization failed — running without cloud persistence:', err.message)
+    app = null
+    auth = null
+    githubProvider = null
+    db = null
+  }
+} else {
+  console.warn('Firebase env vars not set — running in local preview mode.')
+}
+
+export { auth, githubProvider, db, isFirebaseConfigured }
 export default app

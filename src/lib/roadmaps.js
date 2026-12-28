@@ -19,6 +19,10 @@ export async function saveRoadmap(userId, roadmapData) {
     throw new Error('User ID is required to save roadmap.')
   }
 
+  if (!db) {
+    throw new Error('Firestore is not configured. Set VITE_FIREBASE_* env vars to save roadmaps.')
+  }
+
   const roadmapsRef = collection(db, 'users', userId, 'roadmaps')
   const docRef = await addDoc(roadmapsRef, {
     ...roadmapData,
@@ -36,6 +40,10 @@ export async function saveRoadmap(userId, roadmapData) {
 export async function getUserRoadmaps(userId) {
   if (!userId) {
     throw new Error('User ID is required to fetch roadmaps.')
+  }
+
+  if (!db) {
+    return []
   }
 
   const roadmapsRef = collection(db, 'users', userId, 'roadmaps')

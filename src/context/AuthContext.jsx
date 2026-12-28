@@ -26,6 +26,10 @@ export function AuthProvider({ children }) {
   const [devBypass, setDevBypass] = useState(false)
 
   useEffect(() => {
+    if (!auth) {
+      setLoading(false)
+      return undefined
+    }
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser)
       setLoading(false)
@@ -34,6 +38,9 @@ export function AuthProvider({ children }) {
   }, [])
 
   const signInWithGithub = async () => {
+    if (!auth || !githubProvider) {
+      throw new Error('Firebase Auth is not configured. Set VITE_FIREBASE_* env vars to sign in with GitHub.')
+    }
     try {
       const result = await signInWithPopup(auth, githubProvider)
       return result.user
@@ -46,7 +53,7 @@ export function AuthProvider({ children }) {
   const signOut = async () => {
     try {
       setDevBypass(false)
-      await fbSignOut(auth)
+      if (auth) await fbSignOut(auth)
     } catch (error) {
       console.error('Error signing out:', error)
       throw error
@@ -56,7 +63,7 @@ export function AuthProvider({ children }) {
   // Persist a new display name to the Firebase user profile so every
   // consumer of `user` (dashboard header, greetings) picks it up.
   const updateDisplayName = async (displayName) => {
-    const current = auth.currentUser
+    const current = auth?.currentUser
     if (!current) {
       throw new Error('You are signed out. Sign in to update your profile.')
     }
