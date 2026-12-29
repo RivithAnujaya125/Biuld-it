@@ -6,18 +6,23 @@ import {
   checkRateLimit,
   authenticate,
 } from './_shared.js'
+import { generateStructuredJson, DEFAULT_MODEL } from './_gemini.js'
 
 /**
  * Serverless function: /api/verify
- * 
+ *
  * Verifies a student's actual GitHub repository against their generated roadmap milestones.
- * Uses Gemini 3.8 Flash with thinkingLevel: "HIGH" for deep code reasoning across the codebase.
- * 
+ * Uses Gemini Helium with thinking_level: "high" via the Interactions API for deep code reasoning.
+ *
  * NOTE ON GITHUB REST API RATE LIMITS:
  * Unauthenticated requests to GitHub's REST API are rate-limited to 60 requests/hour per IP address.
- * An optional GITHUB_TOKEN or VITE_GITHUB_TOKEN can be provided in environment variables to raise
+ * An optional server-only GITHUB_TOKEN can be provided in environment variables to raise
  * the rate limit to 5,000 requests/hour for higher-volume verification.
  */
+
+const VERIFY_MODEL = DEFAULT_MODEL
+const VERIFY_THINKING_LEVEL = 'high'
+const RAW_FETCH_CONCURRENCY = 8
 
 // Common source code file extensions to include in analysis
 const SOURCE_EXTENSIONS = new Set([
@@ -44,22 +49,34 @@ const IGNORED_FILES = new Set([
 ])
 
 // Token & size budget:
-// Gemini 3.8 Flash has a 1M token context window.
+// Gemini Helium has a large context window.
 // Cap combined file content at ~1.2MB (~300K tokens) to leave generous room for the prompt,
 // reasoning trace (thinkingLevel HIGH), and structured response.
 const MAX_TOTAL_CHARS = 1_200_000 // ~300K tokens
 const MAX_SINGLE_FILE_CHARS = 60_000
 
-// Parse GitHub URL to extract owner and repository name
+const SAFE_GITHUB_SEGMENT = /^[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,99})$/
+
+function encodePathSegments(filePath) {
+  return String(filePath || '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/')
+}
+
+// Parse GitHub URL to extract validated owner and repository name
 export function parseGitHubUrl(url) {
   if (!url || typeof url !== 'string') return null
-  const clean = url.trim().replace(/\.git$/, '').replace(/\/$/, '')
+  const clean = url.trim().replace(/\/+$/, '').replace(/\.git$/i, '')
   const match = clean.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)/i) ||
                 clean.match(/^([^/\s]+)\/([^/\s]+)$/)
-  if (match) {
-    return { owner: match[1], repo: match[2] }
+  if (!match) return null
+  const owner = match[1]
+  const repo = match[2]
+  if (!SAFE_GITHUB_SEGMENT.test(owner) || !SAFE_GITHUB_SEGMENT.test(repo)) {
+    return null
   }
-  return null
+  return { owner, repo }
 }
 
 export default async function handler(req, res) {
@@ -91,7 +108,7 @@ export default async function handler(req, res) {
   let body
   try {
     body = await parseJsonBody(req)
-  } catch (e) {
+  } catch {
     return res.status(400).json({ error: 'Malformed JSON body.' })
   }
 
@@ -126,15 +143,18 @@ export default async function handler(req, res) {
     'Accept': 'application/vnd.github.v3+json',
     'User-Agent': 'build-it-verifier',
   }
-  const githubToken = process.env.GITHUB_TOKEN || process.env.VITE_GITHUB_TOKEN
+  const githubToken = process.env.GITHUB_TOKEN?.trim()
   if (githubToken) {
     ghHeaders['Authorization'] = `token ${githubToken}`
   }
 
+  const encodedOwner = encodeURIComponent(owner)
+  const encodedRepo = encodeURIComponent(repo)
+
   // Step 1: Fetch repository metadata
   let repoData
   try {
-    const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers: ghHeaders })
+    const repoRes = await fetch(`https://api.github.com/repos/${encodedOwner}/${encodedRepo}`, { headers: ghHeaders })
     if (repoRes.status === 404) {
       return res.status(404).json({ error: 'Repo not found or private — make it public to verify' })
     }
@@ -158,11 +178,12 @@ export default async function handler(req, res) {
   }
 
   const defaultBranch = repoData.default_branch || 'main'
+  const encodedBranch = encodePathSegments(defaultBranch)
 
   // Step 2: Fetch Git tree recursively
-  let tree = []
+  let tree
   try {
-    const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${defaultBranch}?recursive=1`, {
+    const treeRes = await fetch(`https://api.github.com/repos/${encodedOwner}/${encodedRepo}/git/trees/${encodedBranch}?recursive=1`, {
       headers: ghHeaders
     })
     if (treeRes.status === 404 || treeRes.status === 409) {
@@ -178,7 +199,9 @@ export default async function handler(req, res) {
         branch: defaultBranch,
         milestone_statuses: emptyStatuses,
         summary: 'The repository is currently empty. No source files have been committed yet.',
-        verifiedWith: 'gemini-3.8-flash'
+        verifiedWith: VERIFY_MODEL,
+        thinkingLevel: VERIFY_THINKING_LEVEL,
+        verifiedAt: new Date().toISOString()
       })
     }
     if (treeRes.status === 403) {
@@ -222,33 +245,57 @@ export default async function handler(req, res) {
     }
   }
 
-  // Step 4: Fetch raw content of relevant files up to budget
+  // Step 4: Fetch raw content of relevant files with bounded concurrency and URL-encoded paths
   let totalChars = 0
   const fileContents = []
   const warnings = []
+  let truncated = false
 
-  for (const file of relevantFiles) {
+  for (let i = 0; i < relevantFiles.length; i += RAW_FETCH_CONCURRENCY) {
     if (totalChars >= MAX_TOTAL_CHARS) {
-      warnings.push(
-        `Context budget reached (~300K tokens). Truncated remaining files starting at "${file.path}".`
-      )
+      if (!truncated) {
+        warnings.push(
+          `Context budget reached (~300K tokens). Truncated remaining files starting at "${relevantFiles[i].path}".`
+        )
+      }
       break
     }
-    try {
-      // Use raw.githubusercontent.com which does not consume REST API rate limits
-      const rawRes = await fetch(
-        `https://raw.githubusercontent.com/${owner}/${repo}/${defaultBranch}/${file.path}`
-      )
-      if (rawRes.ok) {
-        let text = await rawRes.text()
-        if (text.length > MAX_SINGLE_FILE_CHARS) {
-          text = text.slice(0, MAX_SINGLE_FILE_CHARS) + '\n\n// [Truncated: File exceeded 60KB limit]'
+
+    const batch = relevantFiles.slice(i, i + RAW_FETCH_CONCURRENCY)
+    const results = await Promise.all(
+      batch.map(async (file) => {
+        try {
+          const encodedFilePath = encodePathSegments(file.path)
+          // raw.githubusercontent.com does not consume GitHub REST API rate limits
+          const rawRes = await fetch(
+            `https://raw.githubusercontent.com/${encodedOwner}/${encodedRepo}/${encodedBranch}/${encodedFilePath}`
+          )
+          if (!rawRes.ok) return null
+          let text = await rawRes.text()
+          if (text.length > MAX_SINGLE_FILE_CHARS) {
+            text = text.slice(0, MAX_SINGLE_FILE_CHARS) + '\n\n// [Truncated: File exceeded 60KB limit]'
+          }
+          return { path: file.path, content: text }
+        } catch (err) {
+          console.warn(`Could not fetch raw file content for ${file.path}:`, err.message)
+          return null
         }
-        totalChars += text.length
-        fileContents.push({ path: file.path, content: text })
+      })
+    )
+
+    for (const item of results) {
+      if (!item) continue
+      if (totalChars >= MAX_TOTAL_CHARS) {
+        if (!truncated) {
+          warnings.push(
+            `Context budget reached (~300K tokens). Truncated remaining files starting at "${item.path}".`
+          )
+          truncated = true
+        }
+        break
       }
-    } catch (err) {
-      console.warn(`Could not fetch raw file content for ${file.path}:`, err.message)
+      totalChars += item.content.length
+      fileContents.push(item)
     }
   }
 
@@ -257,7 +304,7 @@ export default async function handler(req, res) {
     ? fileContents.map(f => `=== FILE: ${f.path} ===\n${f.content}\n`).join('\n')
     : '(No readable source files found in repository)'
 
-  // Step 5: Construct prompt for Gemini 3.8 Flash
+  // Step 5: Construct prompt for Gemini Helium
   const prompt = `You are a senior software engineering mentor rigorously evaluating a student's actual GitHub repository against their roadmap milestones.
 
 PROJECT DECLARED TECH STACK:
@@ -334,71 +381,33 @@ Be precise, objective, and constructive. Return valid JSON matching the schema.`
     required: ['milestone_statuses']
   }
 
-  // Model strategy:
-  // Use Gemini 3.8 Flash with thinkingLevel: "HIGH" specifically for this complex code reasoning task.
-  // In the event of temporary upstream 503 high-demand spikes, retry, and gracefully fall back
-  // to Gemini 2.5 Flash to ensure verification reliability.
-  const models = [
-    { name: 'gemini-3.8-flash', thinking: { thinkingLevel: 'HIGH' } },
-    { name: 'gemini-2.5-flash', thinking: {} }
-  ]
+  // Run code reasoning via @google/genai Interactions API
+  let verificationOutput
+  let activeModelUsed
+  let activeThinkingLevel
 
-  let lastError = null
-  let verificationOutput = null
-  let activeModelUsed = 'gemini-3.8-flash'
-
-  for (const modelConfig of models) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelConfig.name}:generateContent?key=${apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                responseMimeType: 'application/json',
-                responseSchema: responseSchema,
-                ...(Object.keys(modelConfig.thinking).length > 0 ? { thinkingConfig: modelConfig.thinking } : {})
-              }
-            })
-          }
-        )
-
-        if (geminiRes.ok) {
-          const geminiData = await geminiRes.json()
-          const text = geminiData.candidates?.[0]?.content?.parts?.[0]?.text
-          if (text) {
-            verificationOutput = JSON.parse(text)
-            activeModelUsed = modelConfig.name
-            break
-          }
-        } else {
-          const errData = await geminiRes.json().catch(() => ({}))
-          lastError = new Error(errData.error?.message || `Gemini API error ${geminiRes.status}`)
-          if (geminiRes.status !== 503) {
-            // Non-503 error, break attempt loop
-            break
-          }
-          await new Promise(r => setTimeout(r, 1500 * attempt))
-        }
-      } catch (err) {
-        lastError = err
-      }
-    }
-    if (verificationOutput) break
-  }
-
-  if (!verificationOutput) {
-    return res.status(500).json({
-      error: `Gemini verification failed: ${lastError?.message || 'No response from model'}`
+  try {
+    const { data, modelUsed, thinkingLevel } = await generateStructuredJson({
+      model: VERIFY_MODEL,
+      input: prompt,
+      systemInstruction:
+        'You are a senior software engineering mentor evaluating repository evidence against roadmap milestones. Return strictly valid JSON matching the schema.',
+      schema: responseSchema,
+      thinkingLevel: VERIFY_THINKING_LEVEL,
+    })
+    verificationOutput = data
+    activeModelUsed = modelUsed
+    activeThinkingLevel = thinkingLevel
+  } catch (err) {
+    const statusCode = err?.statusCode === 500 ? 500 : 502
+    return res.status(statusCode).json({
+      error: `Gemini verification failed: ${err?.message || 'No response from model'}`
     })
   }
 
   // Ensure all milestones have a corresponding entry
   const statusMap = new Map()
-  if (Array.isArray(verificationOutput.milestone_statuses)) {
+  if (Array.isArray(verificationOutput?.milestone_statuses)) {
     for (const item of verificationOutput.milestone_statuses) {
       statusMap.set(item.milestone_index, item)
     }
@@ -426,10 +435,11 @@ Be precise, objective, and constructive. Return valid JSON matching the schema.`
     repo: `${owner}/${repo}`,
     branch: defaultBranch,
     milestone_statuses: finalStatuses,
-    summary: verificationOutput.summary || 'Roadmap progress verified.',
+    summary: verificationOutput?.summary || 'Roadmap progress verified.',
     warnings: warnings.length > 0 ? warnings : undefined,
     skippedDirectories: skippedDirs.size > 0 ? Array.from(skippedDirs) : undefined,
     verifiedWith: activeModelUsed,
+    thinkingLevel: activeThinkingLevel,
     verifiedAt: new Date().toISOString()
   })
 }

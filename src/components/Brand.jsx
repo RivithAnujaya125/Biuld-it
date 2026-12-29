@@ -11,9 +11,9 @@ export default function Brand({ size = 'md', className = '' }) {
   return (
     <span
       className={`brand-wordmark ${sizes[size] ?? sizes.md} ${className}`}
-      aria-label="Biuld-it home"
+      aria-label="build.it home"
     >
-      Biuld-it
+      build.it
     </span>
   )
 }

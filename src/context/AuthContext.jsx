@@ -6,15 +6,16 @@ import {
   updateProfile as fbUpdateProfile,
   reload as fbReload,
 } from 'firebase/auth'
-import { auth, githubProvider } from '../lib/firebase'
+import { auth, githubProvider, isFirebaseConfigured } from '../lib/firebase'
 
 const AuthContext = createContext({
   user: null,
   loading: true,
+  isFirebaseConfigured: false,
   signInWithGithub: async () => {},
   signOut: async () => {},
   updateDisplayName: async () => {},
-  // Dev bypass flag so the Figma Welcome homepage can be previewed
+  // Dev bypass flag so the Welcome homepage can be previewed
   // without completing Firebase GitHub OAuth.
   devBypass: false,
   setDevBypass: () => {},
@@ -39,13 +40,27 @@ export function AuthProvider({ children }) {
 
   const signInWithGithub = async () => {
     if (!auth || !githubProvider) {
-      throw new Error('Firebase Auth is not configured. Set VITE_FIREBASE_* env vars to sign in with GitHub.')
+      throw new Error(
+        'GitHub sign-in is not configured yet. Add real VITE_FIREBASE_* values in Settings > Secrets, or continue in guest mode with your GitHub username.'
+      )
     }
     try {
       const result = await signInWithPopup(auth, githubProvider)
       return result.user
     } catch (error) {
-      console.error('Error signing in with GitHub:', error)
+      const code = error?.code || ''
+      if (code === 'auth/api-key-not-valid' || code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.') {
+        throw new Error(
+          'Firebase API key is invalid. Update VITE_FIREBASE_API_KEY in Settings > Secrets, or continue in guest mode.',
+          { cause: error }
+        )
+      }
+      if (code === 'auth/popup-closed-by-user') {
+        throw new Error('GitHub sign-in popup was closed before completing login.', {
+          cause: error,
+        })
+      }
+      console.warn('Error signing in with GitHub:', error?.message || error)
       throw error
     }
   }
@@ -82,7 +97,18 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGithub, signOut, updateDisplayName, devBypass, setDevBypass }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        isFirebaseConfigured,
+        signInWithGithub,
+        signOut,
+        updateDisplayName,
+        devBypass,
+        setDevBypass,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   )

@@ -10,6 +10,12 @@ export default defineConfig(({ mode }) => {
     server: {
       host: '0.0.0.0',
       port: 3000,
+      allowedHosts: true,
+    },
+    preview: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true,
     },
     plugins: [
       react(),
@@ -52,18 +58,12 @@ export default defineConfig(({ mode }) => {
             'vendor-radix': [
               '@radix-ui/react-avatar',
               '@radix-ui/react-checkbox',
-              '@radix-ui/react-dropdown-menu',
               '@radix-ui/react-label',
               '@radix-ui/react-progress',
-              '@radix-ui/react-select',
               '@radix-ui/react-separator',
               '@radix-ui/react-slot',
               '@radix-ui/react-tabs',
             ],
-            // NOTE: no vendor-charts chunk — recharts' d3-shape dep has a
-            // broken package entry that fails Rollup resolution when forced
-            // into its own chunk (verified: build error on d3-shape).
-            // Recharts stays in the default chunk until that dep is fixed.
           },
         },
       },

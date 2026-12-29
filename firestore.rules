@@ -1,18 +1,109 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Each user can only read/write their own roadmaps.
-    match /users/{userId}/roadmaps/{roadmapId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-    // Each user can only read/write their own profile document
-    // (extra fields such as phone live on /users/{userId} itself).
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-    // Deny everything else by default.
+    // Default-deny safety net
     match /{document=**} {
       allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasOnly(['phone', 'updatedAt'])
+        && isValidOptionalString(data, 'phone', 30)
+        && (!('phone' in data) || data.phone == '' || data.phone.matches('^[+()\\-.\\s\\d]{7,30}$'))
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
+    function isValidRoadmap(data) {
+      return data.keys().hasOnly([
+          'project_title',
+          'description',
+          'why_it_fits',
+          'resume_bullet',
+          'tech_stack',
+          'milestones',
+          'generatedWith',
+          'thinkingLevel',
+          'timeframe_label',
+          'growthFocus',
+          'projectPurpose',
+          'weeklyHours',
+          'verification',
+          'lastVerifiedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.project_title is string && data.project_title.size() >= 1 && data.project_title.size() <= 160
+        && data.description is string && data.description.size() <= 4000
+        && isValidOptionalString(data, 'why_it_fits', 2000)
+        && isValidOptionalString(data, 'resume_bullet', 500)
+        && isValidOptionalString(data, 'generatedWith', 100)
+        && isValidOptionalString(data, 'thinkingLevel', 40)
+        && isValidOptionalString(data, 'timeframe_label', 80)
+        && isValidOptionalString(data, 'growthFocus', 120)
+        && isValidOptionalString(data, 'projectPurpose', 120)
+        && isValidOptionalString(data, 'weeklyHours', 80)
+        && (!('tech_stack' in data) || (data.tech_stack is list && data.tech_stack.size() <= 40 && (data.tech_stack.size() == 0 || data.tech_stack[0] is string)))
+        && data.milestones is list && data.milestones.size() <= 30 && (data.milestones.size() == 0 || data.milestones[0] is map)
+        && (!('verification' in data) || data.verification is map);
+    }
+
+    // Per-user profile extras (e.g. optional phone number) — strictly private to the owner
+    // Note: intentionally does not require email_verified because GitHub OAuth accounts may omit it.
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().keys().hasAll(['updatedAt']);
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Per-user saved roadmaps
+      match /roadmaps/{roadmapId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(roadmapId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(roadmapId)
+          && isValidRoadmap(incoming())
+          && incoming().keys().hasAll(['project_title', 'description', 'milestones', 'createdAt'])
+          && incoming().createdAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(roadmapId)
+          && isValidRoadmap(incoming())
+          && incoming().createdAt == existing().createdAt
+          && (
+            // Action: rename roadmap
+            (incoming().diff(existing()).affectedKeys().hasOnly(['project_title', 'updatedAt'])
+              && incoming().updatedAt == request.time) ||
+            // Action: save repository verification results
+            (incoming().diff(existing()).affectedKeys().hasOnly(['verification', 'lastVerifiedAt'])
+              && incoming().lastVerifiedAt == request.time)
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(roadmapId);
+      }
     }
   }
 }

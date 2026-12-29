@@ -21,18 +21,48 @@ import VerificationLoading from './VerificationLoading'
 import { ResumeBulletCallout } from './ResumeBulletCallout'
 import { isReducedMotion, triggerBounce } from '../lib/motion'
 import { auth } from '../lib/firebase'
+import { saveRoadmapVerification } from '../lib/roadmaps'
+import { useAuth } from '../context/AuthContext'
 
-export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDashboard }) {
+function buildExpandedMap(verification) {
+  const expanded = {}
+  verification?.milestone_statuses?.forEach((item) => {
+    if (item.status === 'Complete' || item.status === 'In Progress') {
+      expanded[item.milestone_index] = true
+    }
+  })
+  return expanded
+}
+
+function formatModelLabel(modelId) {
+  if (!modelId) return 'Gemini Helium'
+  if (modelId === 'gemini-helium') return 'Gemini Helium'
+  return modelId
+}
+
+export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDashboard, onVerificationSaved }) {
+  const { user } = useAuth()
   const containerRef = useRef(null)
   const milestoneRefs = useRef([])
   milestoneRefs.current = []
 
-  // Verification state
-  const [repoUrl, setRepoUrl] = useState('')
+  // Verification state (hydrated from saved Firestore roadmap when available)
+  const [repoUrl, setRepoUrl] = useState(result?.verification?.repo || '')
   const [isVerifying, setIsVerifying] = useState(false)
-  const [verificationData, setVerificationData] = useState(null)
+  const [verificationData, setVerificationData] = useState(result?.verification || null)
+  const [saveNotice, setSaveNotice] = useState(null)
   const [error, setError] = useState(null)
-  const [expandedEvidence, setExpandedEvidence] = useState({})
+  const [expandedEvidence, setExpandedEvidence] = useState(() => buildExpandedMap(result?.verification))
+
+  // Re-sync verification UI when switching between roadmaps
+  useEffect(() => {
+    const saved = result?.verification || null
+    setVerificationData(saved)
+    setRepoUrl(saved?.repo || '')
+    setExpandedEvidence(buildExpandedMap(saved))
+    setError(null)
+    setSaveNotice(null)
+  }, [result?.id, result?.project_title]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const registerMilestoneRef = (el) => {
     if (el) milestoneRefs.current.push(el)
@@ -127,15 +157,22 @@ export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDa
       }
 
       setVerificationData(data)
+      setExpandedEvidence(buildExpandedMap(data))
+      setSaveNotice(null)
 
-      // Auto-expand evidence for completed or in-progress milestones
-      const initialExpanded = {}
-      data.milestone_statuses?.forEach((item) => {
-        if (item.status === 'Complete' || item.status === 'In Progress') {
-          initialExpanded[item.milestone_index] = true
+      // Persist verification snapshot back to Firestore when signed in with a saved roadmap
+      if (user?.uid && result?.id) {
+        try {
+          const saved = await saveRoadmapVerification(user.uid, result.id, data)
+          if (saved) {
+            setSaveNotice('Saved to your dashboard')
+            onVerificationSaved?.(data)
+          }
+        } catch (saveErr) {
+          console.warn('Could not persist verification to Firestore:', saveErr)
+          setSaveNotice('Verification complete (could not sync to cloud)')
         }
-      })
-      setExpandedEvidence(initialExpanded)
+      }
 
       setTimeout(() => ScrollTrigger.refresh(), 100)
     } catch (err) {
@@ -149,6 +186,7 @@ export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDa
   const handleResetVerification = () => {
     setVerificationData(null)
     setError(null)
+    setSaveNotice(null)
     setTimeout(() => ScrollTrigger.refresh(), 50)
   }
 
@@ -166,7 +204,7 @@ export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDa
       <div
         ref={containerRef}
         style={{ opacity: 0 }}
-        className="bg-surface border border-border rounded-lg p-10 w-[760px] shadow-[0_8px_12px_rgba(0,0,0,0.5)] flex flex-col gap-8"
+        className="bg-surface border border-border rounded-lg p-5 sm:p-10 w-full max-w-[760px] shadow-[0_8px_12px_rgba(0,0,0,0.5)] flex flex-col gap-8"
       >
         {/* Header Specification */}
         <div className="results-stagger-item flex flex-col gap-3">
@@ -376,7 +414,7 @@ export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDa
               </div>
             </div>
             <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded border border-border text-accent bg-accent/5">
-              Gemini 3.8 Flash • High Reasoning
+              Gemini Helium • High Reasoning
             </span>
           </div>
 
@@ -438,10 +476,20 @@ export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDa
                 )}
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] text-textFaint">
-                  Verified with {verificationData.verifiedWith || 'Gemini 3.8 Flash'} (Thinking: HIGH)
-                </span>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="font-mono text-[11px] text-textFaint">
+                    Verified with {formatModelLabel(verificationData.verifiedWith)}
+                    {verificationData.thinkingLevel
+                      ? ` (Thinking: ${String(verificationData.thinkingLevel).toUpperCase()})`
+                      : ''}
+                  </span>
+                  {saveNotice && (
+                    <span className="font-mono text-[11px] text-emerald-400">
+                      • {saveNotice}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -460,7 +508,7 @@ export default function ResultsScreen({ result, onRegenerate, onAdjust, onOpenDa
           {/* Repository Input Form */}
           {!isVerifying && !verificationData && (
             <form onSubmit={handleVerify} className="flex flex-col gap-3">
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
                   <input
                     type="text"

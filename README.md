@@ -18,8 +18,8 @@ An intelligent, AI-powered project scoper and progress verifier designed for Com
 
 | Flow | Model | Thinking Level | Rationale |
 |---|---|---|---|
-| **Roadmap Generation** | Gemini 2.5 / 3.8 Flash | `MEDIUM` | Fast, low-latency synthesis of project specifications, architectural stacks, and milestones. |
-| **Repo Progress Verification** | Gemini 3.8 Flash | `HIGH` | Deep, multi-step code reasoning across entire file trees, AST syntax, and multi-file dependencies. Verification runs infrequently per project, justifying the deeper thinking budget. |
+| **Roadmap Generation** | `gemini-helium` | `medium` | Fast, balanced synthesis of project specifications, architectural stacks, and milestones via the `@google/genai` Interactions API. |
+| **Repo Progress Verification** | `gemini-helium` | `high` | Deep code reasoning across repository file trees and multi-file source code. |
 
 ---
 
@@ -33,18 +33,18 @@ GEMINI_API_KEY=your_gemini_api_key
 
 # Firebase Configuration
 VITE_FIREBASE_API_KEY=your_firebase_api_key
-VITE_FIREBASE_AUTH_DOMAIN=biuld-it.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=biuld-it
-VITE_FIREBASE_STORAGE_BUCKET=biuld-it.firebasestorage.app
-VITE_FIREBASE_MESSAGING_SENDER_ID=1066217853664
-VITE_FIREBASE_APP_ID=1:1066217853664:web:5626d48060184d572f3685
+VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your_project_id
+VITE_FIREBASE_STORAGE_BUCKET=your_project.firebasestorage.app
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
 
-# Optional: GitHub Personal Access Token (raises rate limit from 60 req/hr to 5,000 req/hr)
+# Optional: Server-only GitHub Personal Access Token (raises rate limit from 60 req/hr to 5,000 req/hr)
 # GITHUB_TOKEN=your_github_personal_access_token
 
 # Optional hardening:
 # REQUIRE_AUTH=true (require Firebase ID token on /api/*)
-# ALLOWED_ORIGIN=https://your-domain.com (restrict CORS)
+# ALLOWED_ORIGIN=https://your-domain.com (restrict CORS in production)
 ```
 
 ---
@@ -69,9 +69,10 @@ VITE_FIREBASE_APP_ID=1:1066217853664:web:5626d48060184d572f3685
    npm run dev
    ```
 
-3. **Build for production**:
+3. **Build & run for production (standalone Node server with `/api/*`)**:
    ```bash
    npm run build
+   npm start
    ```
 
 ---

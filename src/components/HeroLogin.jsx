@@ -1,14 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext'
 
-const VIDEO_URL =
-  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260806_133255_956f653f-5d80-4b06-abd5-0f46c98b60fa.mp4'
-const POSTER_URL =
-  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260806_132328_5f9029c8-218f-4489-82b6-29ff2849920e.png'
+const TARGET_TITLE = 'build.it'
 
-const TARGET_TITLE = 'Biuld-it'
-
-export default function HeroLogin({ onProceed, onNavigate }) {
+export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
   const { user, signInWithGithub, devBypass, setDevBypass } = useAuth()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [githubUsername, setGithubUsername] = useState('')
@@ -98,13 +93,13 @@ export default function HeroLogin({ onProceed, onNavigate }) {
       if (onNavigate) onNavigate('dashboard')
       return
     }
-    if (section === 'Join' || section === 'Generator') {
+    if (section === 'Generator' || section === 'Get Started') {
       if (onProceed) onProceed()
       return
     }
     setActiveModal({
       title: section.toUpperCase(),
-      text: `Navigating to ${section} on the E network. Biuld-it voice protocol sequence initialized for ${section.toLowerCase()}.`,
+      text: 'build.it scopes tailored engineering project roadmaps based on your stack, skill level, and time budget — then verifies real progress against your public GitHub repository.',
     })
   }
 
@@ -123,7 +118,7 @@ export default function HeroLogin({ onProceed, onNavigate }) {
     if (!cleanUsername) {
       setActiveModal({
         title: 'INVALID USERNAME',
-        text: 'Please enter your GitHub username to request voice ID access on the E network.',
+        text: 'Please enter your GitHub username to continue with build.it.',
       })
       return
     }
@@ -131,23 +126,23 @@ export default function HeroLogin({ onProceed, onNavigate }) {
     setIsVerifyingGithub(true)
     try {
       // Validate GitHub user account exists
-      const res = await fetch(`https://api.github.com/users/${cleanUsername}`, {
+      const res = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, {
         headers: { Accept: 'application/vnd.github.v3+json', 'User-Agent': 'build-it-verifier' },
       })
 
       if (res.status === 404) {
         setActiveModal({
           title: 'USER NOT FOUND',
-          text: `GitHub user @${cleanUsername} could not be located. Please verify your username or authenticate using GitHub OAuth.`,
+          text: `GitHub user @${cleanUsername} could not be located. Please verify your username or sign in with GitHub OAuth.`,
         })
         setIsVerifyingGithub(false)
         return
       }
 
-      // Valid account found or accepted
+      onGuestUsername?.(cleanUsername)
       triggerSuccessState()
-    } catch (err) {
-      // Fallback if offline or blocked
+    } catch {
+      onGuestUsername?.(cleanUsername)
       triggerSuccessState()
     } finally {
       setIsVerifyingGithub(false)
@@ -173,7 +168,9 @@ export default function HeroLogin({ onProceed, onNavigate }) {
       } else {
         setActiveModal({
           title: 'GITHUB AUTHENTICATION',
-          text: 'GitHub authentication window closed. You can also enter your GitHub username directly in the input field.',
+          text:
+            err?.message ||
+            'GitHub authentication window closed. You can also enter your GitHub username directly in the input field.',
         })
       }
     } finally {
@@ -183,26 +180,21 @@ export default function HeroLogin({ onProceed, onNavigate }) {
 
   const handleResetForm = () => {
     setDevBypass(false)
+    onGuestUsername?.('')
     setIsSubmitted(false)
     setGithubUsername('')
   }
 
   return (
     <div className="hero">
-      {/* MEDIA LAYER */}
-      <div className="hero__media">
-        <video
-          className="hero__video"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="auto"
-          poster={POSTER_URL}
-        >
-          <source src={VIDEO_URL} type="video/mp4" />
-          Your browser does not support the video tag.
-        </video>
+      {/* MEDIA LAYER — exact pure-black luminous prism orb hero background */}
+      <div className="hero__media bg-black" aria-hidden="true">
+        <img
+          src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260806_132328_5f9029c8-218f-4489-82b6-29ff2849920e.png"
+          alt=""
+          decoding="async"
+          className="hero__video select-none"
+        />
         <div className="hero__scrim" />
       </div>
 
@@ -216,7 +208,7 @@ export default function HeroLogin({ onProceed, onNavigate }) {
             closeMobileMenu()
           }}
         >
-          Biuld-it
+          build.it
         </a>
 
         <div className="nav__cluster">
@@ -224,9 +216,9 @@ export default function HeroLogin({ onProceed, onNavigate }) {
             <button
               type="button"
               className="nav__link"
-              onClick={() => handleLinkClick('Documentation')}
+              onClick={() => handleLinkClick('How It Works')}
             >
-              Documentation
+              How It Works
             </button>
             <button
               type="button"
@@ -238,18 +230,18 @@ export default function HeroLogin({ onProceed, onNavigate }) {
             <button
               type="button"
               className="nav__link"
-              onClick={() => handleLinkClick('build-it-labs')}
+              onClick={() => handleLinkClick('Generator')}
             >
-              build-it-labs
+              Generator
             </button>
           </nav>
 
           <button
             type="button"
             className="nav__cta"
-            onClick={() => handleLinkClick('Join')}
+            onClick={() => handleLinkClick('Get Started')}
           >
-            JOIN UP
+            GET STARTED
           </button>
 
           <button
@@ -281,9 +273,9 @@ export default function HeroLogin({ onProceed, onNavigate }) {
           type="button"
           className="mobile-menu__item"
           style={{ '--i': 0 }}
-          onClick={() => handleLinkClick('Documentation')}
+          onClick={() => handleLinkClick('How It Works')}
         >
-          Documentation
+          How It Works
         </button>
         <button
           type="button"
@@ -297,25 +289,25 @@ export default function HeroLogin({ onProceed, onNavigate }) {
           type="button"
           className="mobile-menu__item"
           style={{ '--i': 2 }}
-          onClick={() => handleLinkClick('build-it-labs')}
+          onClick={() => handleLinkClick('Generator')}
         >
-          build-it-labs
+          Generator
         </button>
         <button
           type="button"
           className="mobile-menu__cta"
           style={{ '--i': 3 }}
-          onClick={() => handleLinkClick('Join')}
+          onClick={() => handleLinkClick('Get Started')}
         >
-          JOIN UP
+          GET STARTED
         </button>
       </div>
 
-      {/* ROW 2: RIGHT PANEL (VOICE ENTRY SIGNUP) */}
+      {/* ROW 2: RIGHT PANEL (SIGN IN / USERNAME ENTRY) */}
       <main className="hero__body">
         <div className="panel">
           {/* 1) CHIP */}
-          <div className="chip">[ VOICE ENTRY ]</div>
+          <div className="chip">[ AI ROADMAP SCOPER ]</div>
 
           {/* 2) H1 */}
           <h1 className="hero__h1">
@@ -324,7 +316,7 @@ export default function HeroLogin({ onProceed, onNavigate }) {
           </h1>
 
           {/* 3) TAGLINE */}
-          <p className="hero__tagline">YOUR VOICE ID TO THE E NETWORK.</p>
+          <p className="hero__tagline">SCOPE A REAL PROJECT. PROVE IT WITH CODE.</p>
 
           {/* 4) FORM OR SUCCESS STATE */}
           {!isSubmitted ? (
@@ -390,18 +382,22 @@ export default function HeroLogin({ onProceed, onNavigate }) {
                 <span>VERIFIED</span>
               </div>
 
-              <h2 className="success-title">ACCESS GRANTED</h2>
+              <h2 className="success-title">READY TO BUILD</h2>
 
               <p className="success-msg">
-                Welcome to the E network,{' '}
-                <span className="success-user">@{githubUsername.trim() || 'builder'}</span>.
-                Your voice identity profile has been successfully mapped to Biuld-it.
+                Welcome,{' '}
+                <span className="success-user">@{githubUsername.trim().replace(/^@/, '') || 'builder'}</span>.
+                Your GitHub handle is ready for build.it roadmap scoping and repo verification.
               </p>
 
               <button
                 type="button"
                 className="btn btn--solid"
-                onClick={onProceed}
+                onClick={() => {
+                  const clean = githubUsername.trim().replace(/^@/, '')
+                  if (clean) onGuestUsername?.(clean)
+                  onProceed?.()
+                }}
                 style={{ marginTop: '8px' }}
               >
                 CONTINUE TO HOMEPAGE
@@ -441,7 +437,7 @@ export default function HeroLogin({ onProceed, onNavigate }) {
       {/* ROW 3: LEGAL FOOTER */}
       <footer className="footer">
         <p className="footer__text">
-          Opening an e.xyz account signals that you accept our{' '}
+          Using build.it signals that you accept our{' '}
           <a
             href="#privacy-notice"
             className="footer__link"
@@ -449,7 +445,7 @@ export default function HeroLogin({ onProceed, onNavigate }) {
               e.preventDefault()
               setActiveModal({
                 title: 'PRIVACY NOTICE',
-                text: 'Biuld-it protects voice metadata using standard encryption on the E network.',
+                text: 'build.it only reads public repository metadata when you run verification and stores your roadmaps privately under your Firebase account.',
               })
             }}
           >
@@ -457,17 +453,17 @@ export default function HeroLogin({ onProceed, onNavigate }) {
           </a>{' '}
           and{' '}
           <a
-            href="#service-contract"
+            href="#terms"
             className="footer__link"
             onClick={(e) => {
               e.preventDefault()
               setActiveModal({
-                title: 'SERVICE CONTRACT',
-                text: 'By joining Biuld-it, you agree to the E network protocol service terms.',
+                title: 'TERMS OF USE',
+                text: 'build.it is an open-source project scoper and GitHub progress verifier. You remain responsible for your repositories and API usage.',
               })
             }}
           >
-            Service Contract
+            Terms of Use
           </a>
           .
         </p>

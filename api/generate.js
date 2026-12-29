@@ -2,12 +2,13 @@ import {
   setCors,
   polyfillRes,
   parseJsonBody,
-  getGeminiApiKey,
   checkRateLimit,
   authenticate,
 } from './_shared.js'
+import { generateStructuredJson, DEFAULT_MODEL } from './_gemini.js'
 
-const MODEL = 'gemini-2.5-flash'
+const MODEL = DEFAULT_MODEL
+const THINKING_LEVEL = 'medium'
 
 const SCHEMA = {
   type: 'object',
@@ -155,50 +156,24 @@ export default async function handler(req, res) {
 
   const prompt = `You are a technical mentor for CS students. Based on the student's profile below, generate ONE specific, well-scoped project idea and a milestone breakdown.\n\nSkill level: ${clampStr(String(skillLevel), 50)}\nStrongest area: ${clampStr(String(strongestArea || 'General'), 50)}${growthLine}\nKnown tech stack: ${allTech.join(', ').slice(0, 500) || 'None specified'}\nCareer goal: ${clampStr(String(goal), 200)}\nTime available: ${clampStr(String(timeFrame), 50)}${weeklyLine}${purposeLine}${domainLine}${constraintBlock}${priorBlock}\n\nRequirements:\n- The project must be realistically achievable within the TRUE total-effort budget above — scope to hours, not just calendar weeks.\n- Leverage the student's strongest area (${clampStr(String(strongestArea || 'General'), 50)}) while stretching them slightly into complementary skills.\n- Include at least one "stretch milestone" that deliberately touches their growth focus (${clampStr(String(growthFocus || 'their stated growth area'), 100)}), even if it is outside their strongest area — frame it as a stretch, not the whole project.${purposeInstructions}\n- Prefer projects with genuine engineering depth over another CRUD app, when the time frame allows for it.\n- Milestones must be ordered, concrete, and each independently demoable.\n- "estimated_time" should be a short range like "Day 1 - 3".\n- Return ONLY the structured data — no extra commentary.`
 
-  const apiKey = getGeminiApiKey()
-  if (!apiKey) {
-    return res.status(500).json({
-      error: 'Gemini API key is not configured. Set GEMINI_API_KEY in server env.',
+  try {
+    const { data, modelUsed, thinkingLevel } = await generateStructuredJson({
+      model: MODEL,
+      input: prompt,
+      systemInstruction:
+        'You are a pragmatic technical mentor for CS students. Return strictly valid JSON matching the requested schema.',
+      schema: SCHEMA,
+      thinkingLevel: THINKING_LEVEL,
+    })
+    return res.status(200).json({
+      ...data,
+      generatedWith: modelUsed,
+      thinkingLevel,
+    })
+  } catch (err) {
+    const statusCode = err?.statusCode === 500 ? 500 : 502
+    return res.status(statusCode).json({
+      error: err?.message || 'Gemini generation failed.',
     })
   }
-
-  // Retry once on 503 (transient overload), then surface error.
-  let lastError = null
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              responseSchema: SCHEMA,
-            },
-          }),
-        },
-      )
-      if (response.ok) {
-        const data = await response.json()
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text
-        if (!text) {
-          return res.status(502).json({ error: 'Gemini returned no content — check API quota.' })
-        }
-        return res.status(200).json(JSON.parse(text))
-      }
-      const errJson = await response.json().catch(() => ({}))
-      lastError = new Error(errJson.error?.message || `Gemini API error ${response.status}`)
-      if (response.status !== 503 || attempt === 2) {
-        return res.status(502).json({ error: lastError.message })
-      }
-      await new Promise((r) => setTimeout(r, 1200 * attempt))
-    } catch (err) {
-      lastError = err
-      if (attempt === 2) break
-      await new Promise((r) => setTimeout(r, 1200 * attempt))
-    }
-  }
-  return res.status(502).json({ error: `Gemini generation failed: ${lastError?.message || 'unknown error'}` })
 }

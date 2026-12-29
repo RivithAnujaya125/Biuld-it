@@ -82,7 +82,7 @@ export default function LoadingState({ inputs }) {
       <div
         ref={cardRef}
         style={{ opacity: 0 }}
-        className="bg-surface border border-border rounded-lg p-12 w-[540px] shadow-[0_8px_12px_rgba(0,0,0,0.5)] flex flex-col items-center gap-8"
+        className="bg-surface border border-border rounded-lg p-6 sm:p-12 w-full max-w-[540px] shadow-[0_8px_12px_rgba(0,0,0,0.5)] flex flex-col items-center gap-8"
       >
         <div className="loading-stagger-item relative w-[72px] h-[72px] flex items-center justify-center">
           <div
@@ -94,7 +94,7 @@ export default function LoadingState({ inputs }) {
         </div>
         <div className="loading-stagger-item flex flex-col items-center gap-3 w-full">
           <p className="font-bold text-textPrimary text-base">Synthesizing Project Scaffolding</p>
-          <div className="bg-surfaceMuted h-1 w-[280px] rounded-full overflow-hidden">
+          <div className="bg-surfaceMuted h-1 w-full max-w-[280px] rounded-full overflow-hidden">
             <div ref={barRef} className="bg-accent h-full" style={{ width: '20%' }} />
           </div>
           <div className="flex flex-col items-center gap-1 pt-3 font-mono text-[11px]">

@@ -78,40 +78,48 @@ export function BeamsBackground({ className, children, intensity = 'strong' }) {
       ctx.translate(beam.x, beam.y)
       ctx.rotate((beam.angle * Math.PI) / 180)
 
-      const gradient = ctx.createLinearGradient(0, 0, 0, beam.length)
-      gradient.addColorStop(0, `hsla(${beam.hue}, 100%, 65%, 0)`)
-      gradient.addColorStop(0.5, `hsla(${beam.hue}, 100%, 65%, ${pulsingOpacity})`)
-      gradient.addColorStop(1, `hsla(${beam.hue}, 100%, 65%, 0)`)
+      // Horizontal soft feathering + vertical fade avoids expensive per-frame blur filters
+      const grad = ctx.createLinearGradient(-beam.width / 2, 0, beam.width / 2, 0)
+      grad.addColorStop(0, 'rgba(237, 237, 235, 0)')
+      grad.addColorStop(0.5, `rgba(237, 237, 235, ${pulsingOpacity * 0.45})`)
+      grad.addColorStop(1, 'rgba(237, 237, 235, 0)')
 
-      ctx.fillStyle = gradient
+      ctx.fillStyle = grad
       ctx.fillRect(-beam.width / 2, 0, beam.width, beam.length)
       ctx.restore()
     }
 
-    function animate() {
-      // Respect reduced motion: render one static frame.
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
-        ctx.filter = 'blur(35px)'
-        beamsRef.current.forEach((beam) => drawBeam(beam))
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    let lastDraw = 0
+
+    function drawFrame() {
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
+      beamsRef.current.forEach((beam) => drawBeam(beam))
+    }
+
+    function animate(now = 0) {
+      if (reducedMotion) {
+        drawFrame()
         return
       }
-
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
-      ctx.filter = 'blur(35px)'
-
-      const totalBeams = beamsRef.current.length
-      beamsRef.current.forEach((beam, index) => {
-        beam.y -= beam.speed
-        beam.pulse += beam.pulseSpeed
-        if (beam.y + beam.length < -100) resetBeam(beam, index, totalBeams)
-        drawBeam(beam)
-      })
-
+      // Pace background beams gently (~20fps) to keep foreground UI & WebGL silky smooth
+      if (now - lastDraw >= 48) {
+        lastDraw = now
+        const totalBeams = beamsRef.current.length
+        beamsRef.current.forEach((beam, index) => {
+          beam.y -= beam.speed * 1.4
+          beam.pulse += beam.pulseSpeed * 1.4
+          if (beam.y + beam.length < -100) resetBeam(beam, index, totalBeams)
+        })
+        drawFrame()
+      }
       animationFrameRef.current = requestAnimationFrame(animate)
     }
 
-    animate()
+    drawFrame()
+    if (!reducedMotion) {
+      animationFrameRef.current = requestAnimationFrame(animate)
+    }
 
     return () => {
       window.removeEventListener('resize', updateCanvasSize)
@@ -121,14 +129,12 @@ export function BeamsBackground({ className, children, intensity = 'strong' }) {
 
   return (
     <div className={cn('relative min-h-screen w-full overflow-x-clip bg-neutral-950', className)}>
-      {/* Fixed layers = cover the viewport for the whole scroll length.
-          `overflow-x-clip` (not `overflow-hidden`) so sticky headers keep working. */}
-      <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-0 h-full w-full" style={{ filter: 'blur(15px)' }} />
+      {/* Fixed ambient beams canvas (soft gradients — no expensive CSS/backdrop blur over WebGL) */}
+      <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-0 h-full w-full opacity-80" />
       <motion.div
-        className="pointer-events-none fixed inset-0 z-[1] bg-neutral-950/5"
-        animate={{ opacity: [0.05, 0.15, 0.05] }}
+        className="pointer-events-none fixed inset-0 z-[1] bg-neutral-950/10"
+        animate={{ opacity: [0.08, 0.2, 0.08] }}
         transition={{ duration: 10, ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY }}
-        style={{ backdropFilter: 'blur(50px)' }}
       />
       {children ?? (
         <div className="relative z-10 flex min-h-screen w-full items-center justify-center">

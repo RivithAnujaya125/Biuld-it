@@ -11,8 +11,19 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 }
 
+function isConfiguredValue(value) {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (!trimmed) return false
+  if (/^(your_|placeholder|replace|changeme|xxx|todo)/i.test(trimmed)) return false
+  return true
+}
+
 const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.projectId
+  isConfiguredValue(firebaseConfig.apiKey) &&
+  firebaseConfig.apiKey.trim().startsWith('AIza') &&
+  firebaseConfig.apiKey.trim().length >= 20 &&
+  isConfiguredValue(firebaseConfig.projectId)
 )
 
 let app = null

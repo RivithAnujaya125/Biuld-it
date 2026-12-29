@@ -5,13 +5,13 @@ import crypto from 'crypto'
 // ---- CORS ----
 export function setCors(req, res) {
   const allowed = (process.env.ALLOWED_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean)
-  // Same-origin by default; reflect whitelisted origin if provided, else '*'
-  // for local dev convenience.
   const origin = req.headers?.origin
+  const isProd = process.env.NODE_ENV === 'production'
   if (allowed.length > 0 && origin && allowed.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
-  } else if (allowed.length === 0) {
+  } else if (allowed.length === 0 && !isProd) {
+    // Allow local dev convenience only; in production requests stay same-origin unless ALLOWED_ORIGIN is configured.
     res.setHeader('Access-Control-Allow-Origin', '*')
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')

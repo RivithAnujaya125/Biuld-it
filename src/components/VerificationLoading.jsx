@@ -6,7 +6,7 @@ const DIAGNOSTIC_STEPS = [
   'Fetching repository tree structure...',
   'Filtering source code & ignoring build artifacts...',
   'Fetching source file contents...',
-  'Initializing Gemini 3.8 Flash (High Thinking Level)...',
+  'Initializing Gemini Helium (High Thinking Level)...',
   'Cross-referencing codebase against roadmap milestones...',
   'Synthesizing milestone statuses and code evidence...',
 ]
@@ -52,21 +52,21 @@ export default function VerificationLoading({ repoUrl }) {
   }, [])
 
   return (
-    <div className="bg-surface border border-border/80 rounded-lg p-8 w-full shadow-[0_8px_16px_rgba(0,0,0,0.4)] flex flex-col items-center gap-6">
+    <div className="bg-surface border border-border/80 rounded-lg p-5 sm:p-8 w-full shadow-[0_8px_16px_rgba(0,0,0,0.4)] flex flex-col items-center gap-6">
       <div className="relative w-16 h-16 flex items-center justify-center">
         <div
           ref={ringRef}
           className="absolute w-16 h-16 rounded-full border-2 border-dashed border-accent/60"
         />
         <div className="absolute w-11 h-11 rounded-full border-2 border-border" />
-        <div ref={dotRef} className="w-5 h-5 rounded-full bg-accent shadow-[0_0_12px_rgba(0,240,255,0.6)]" />
+        <div ref={dotRef} className="w-5 h-5 rounded-full bg-accent shadow-[0_0_12px_rgba(237,237,235,0.45)]" />
       </div>
 
       <div className="flex flex-col items-center gap-2.5 w-full text-center">
         <p className="font-bold text-textPrimary text-sm">
           Verifying Repository Implementation
         </p>
-        <div className="bg-surfaceMuted h-1 w-64 rounded-full overflow-hidden">
+        <div className="bg-surfaceMuted h-1 w-full max-w-64 rounded-full overflow-hidden">
           <div ref={barRef} className="bg-accent h-full" style={{ width: '20%' }} />
         </div>
 
@@ -81,7 +81,7 @@ export default function VerificationLoading({ repoUrl }) {
             </p>
           )}
           <p className="text-textFaint text-[10px]">
-            MODEL: GEMINI 3.8 FLASH • THINKING LEVEL: HIGH
+            MODEL: GEMINI HELIUM • THINKING LEVEL: HIGH
           </p>
         </div>
       </div>

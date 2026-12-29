@@ -131,32 +131,91 @@ function TagGroup({ label, tags, onAdd, onRemove }) {
   )
 }
 
+const DRAFT_STORAGE_KEY = 'buildit_wizard_draft_v1'
+
+function loadDraft() {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 /* ── Main form: 5-step survey wizard ─────────────────────────────────── */
 export default function InputForm({ onGenerate, onOpenDashboard, onBackToHero }) {
-  // ── state (same combined shape sent to onGenerate as before) ──
+  const initialDraft = useRef(loadDraft()).current
+  // ── state (restored from localStorage draft when present) ──
   const [step, setStep] = useState(0)
   const [direction, setDirection] = useState(1)
   const [stepError, setStepError] = useState('')
-  const [skillLevel, setSkillLevel] = useState('Intermediate')
-  const [strongestArea, setStrongestArea] = useState('Frontend')
-  const [growthFocus, setGrowthFocus] = useState(() => defaultGrowthFocus('Frontend'))
-  const [growthTouched, setGrowthTouched] = useState(false)
-  const [stack, setStack] = useState({
-    languages: ['JavaScript', 'TypeScript'],
-    frameworks: ['React', 'Node.js'],
-    databases: [],
-    cloud: [],
-  })
-  const [goal, setGoal] = useState('Frontend Role')
-  const [customGoal, setCustomGoal] = useState('')
-  const [projectPurpose, setProjectPurpose] = useState('Resume Bullet')
-  const [timeFrame, setTimeFrame] = useState('2 Weeks')
-  const [weeklyHours, setWeeklyHours] = useState('5-10 hrs')
-  const [domainInterest, setDomainInterest] = useState('No Preference')
-  const [constraints, setConstraints] = useState({ openSource: true, noCrud: true })
-  const [priorProjects, setPriorProjects] = useState('')
+  const [skillLevel, setSkillLevel] = useState(initialDraft?.skillLevel || 'Intermediate')
+  const [strongestArea, setStrongestArea] = useState(initialDraft?.strongestArea || 'Frontend')
+  const [growthFocus, setGrowthFocus] = useState(
+    initialDraft?.growthFocus || defaultGrowthFocus(initialDraft?.strongestArea || 'Frontend')
+  )
+  const [growthTouched, setGrowthTouched] = useState(Boolean(initialDraft?.growthTouched))
+  const [stack, setStack] = useState(
+    initialDraft?.stack || {
+      languages: ['JavaScript', 'TypeScript'],
+      frameworks: ['React', 'Node.js'],
+      databases: [],
+      cloud: [],
+    }
+  )
+  const [goal, setGoal] = useState(initialDraft?.goal || 'Frontend Role')
+  const [customGoal, setCustomGoal] = useState(initialDraft?.customGoal || '')
+  const [projectPurpose, setProjectPurpose] = useState(initialDraft?.projectPurpose || 'Resume Bullet')
+  const [timeFrame, setTimeFrame] = useState(initialDraft?.timeFrame || '2 Weeks')
+  const [weeklyHours, setWeeklyHours] = useState(initialDraft?.weeklyHours || '5-10 hrs')
+  const [domainInterest, setDomainInterest] = useState(initialDraft?.domainInterest || 'No Preference')
+  const [constraints, setConstraints] = useState(
+    initialDraft?.constraints || { openSource: true, noCrud: true }
+  )
+  const [priorProjects, setPriorProjects] = useState(initialDraft?.priorProjects || '')
   const cardRef = useRef(null)
   const stepBodyRef = useRef(null)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          skillLevel,
+          strongestArea,
+          growthFocus,
+          growthTouched,
+          stack,
+          goal,
+          customGoal,
+          projectPurpose,
+          timeFrame,
+          weeklyHours,
+          domainInterest,
+          constraints,
+          priorProjects,
+        })
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    skillLevel,
+    strongestArea,
+    growthFocus,
+    growthTouched,
+    stack,
+    goal,
+    customGoal,
+    projectPurpose,
+    timeFrame,
+    weeklyHours,
+    domainInterest,
+    constraints,
+    priorProjects,
+  ])
 
   // ── Entrance animation: Card fades in immediately, children stagger right after ──
   useEffect(() => {
@@ -262,6 +321,11 @@ export default function InputForm({ onGenerate, onOpenDashboard, onBackToHero })
   // ── submit (same payload shape as before, plus 3 additive fields) ──
   const handleSubmit = (e) => {
     triggerBounce(e.currentTarget)
+    try {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY)
+    } catch {
+      // ignore storage errors
+    }
     onGenerate({
       skillLevel,
       strongestArea,
@@ -305,10 +369,19 @@ export default function InputForm({ onGenerate, onOpenDashboard, onBackToHero })
             <span className="text-[11px] font-mono text-textMuted">{STEPS[step].title} · {step + 1} of {STEPS.length}</span>
           </div>
           <Progress value={((step + 1) / STEPS.length) * 100} aria-label={`Step ${step + 1} of ${STEPS.length}`} />
-          <div className="flex items-center justify-between">
-            <div className="flex gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex gap-1.5" role="tablist" aria-label="Wizard steps">
               {STEPS.map((s) => (
-                <span key={s.id} className={`h-1 w-6 rounded-full ${s.id <= step ? 'bg-accent' : 'bg-border'}`} />
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={s.id === step}
+                  aria-label={`Step ${s.id + 1}: ${s.title}`}
+                  title={s.title}
+                  onClick={() => goToStep(s.id, s.id > step ? 1 : -1)}
+                  className={`h-1.5 w-7 rounded-full transition-colors cursor-pointer ${s.id <= step ? 'bg-accent' : 'bg-border hover:bg-textFaint/50'}`}
+                />
               ))}
             </div>
             {step === 0 && (
