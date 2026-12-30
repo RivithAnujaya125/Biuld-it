@@ -5,6 +5,7 @@ import crypto from 'crypto'
 // ---- Security Headers & CORS ----
 export function setApiSecurityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('X-DNS-Prefetch-Control', 'off')
@@ -142,14 +143,18 @@ export function getGeminiApiKey() {
 // ---- Minimal in-memory rate limiter (per-IP, sliding window) ----
 // NOTE: per-process only. For multi-instance production use Redis/Upstash.
 const buckets = new Map()
-export function checkRateLimit(req, { limit = 20, windowMs = 60_000, scope = 'default' } = {}) {
+export function checkRateLimit(
+  req,
+  { limit = 20, windowMs = 60_000, scope = 'default', subjectKey = '' } = {}
+) {
   const realIp = typeof req.headers?.['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : ''
   const forwarded = typeof req.headers?.['x-forwarded-for'] === 'string'
     ? req.headers['x-forwarded-for'].split(',').map(s => s.trim()).filter(Boolean)
     : []
   const ip = realIp || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown'
+  const subject = subjectKey || ip
   const now = Date.now()
-  const key = `${scope}:${ip}`
+  const key = `${scope}:${subject}`
   let entry = buckets.get(key)
   if (!entry || now - entry.start > windowMs) {
     entry = { start: now, count: 0 }

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { parseGitHubUrl } from '../api/verify.js'
 import { authenticate, checkRateLimit, getBearerToken, parseJsonBody } from '../api/_shared.js'
 import {
@@ -300,4 +301,44 @@ test('authenticate rejects missing or invalid tokens with 401 by default', async
   assert.equal(authBad, null)
   assert.equal(resBad.statusCode, 401)
 })
+
+test('checkRateLimit supports per-account subjectKey across different IPs', () => {
+  const reqIp1 = { headers: { 'x-real-ip': '203.0.113.10' } }
+  const reqIp2 = { headers: { 'x-real-ip': '198.51.100.20' } }
+  assert.equal(
+    checkRateLimit(reqIp1, { limit: 1, scope: 'uid-test', subjectKey: 'user-abc' }).allowed,
+    true
+  )
+  assert.equal(
+    checkRateLimit(reqIp2, { limit: 1, scope: 'uid-test', subjectKey: 'user-abc' }).allowed,
+    false
+  )
+  assert.equal(
+    checkRateLimit(reqIp2, { limit: 1, scope: 'uid-test', subjectKey: 'user-xyz' }).allowed,
+    true
+  )
+})
+
+test('security config invariants hold for firestore.rules, vercel.json, and vite.config.js', () => {
+  const rules = fs.readFileSync('firestore.rules', 'utf8')
+  assert.match(rules, /allow read, write: if false;/)
+  assert.match(rules, /match \/users\/\{userId\}/)
+  assert.match(rules, /allow list: if false;/)
+  assert.match(rules, /isOwner\(userId\)/)
+  assert.match(rules, /request\.time/)
+
+  const vercel = JSON.parse(fs.readFileSync('vercel.json', 'utf8'))
+  const globalHeaders = vercel.headers.find((h) => h.source === '/(.*)')?.headers || []
+  const byKey = Object.fromEntries(globalHeaders.map((h) => [h.key, h.value]))
+  assert.equal(byKey['X-Content-Type-Options'], 'nosniff')
+  assert.equal(byKey['X-Frame-Options'], 'DENY')
+  assert.match(byKey['Strict-Transport-Security'] || '', /max-age=/)
+  assert.match(byKey['Content-Security-Policy'] || '', /frame-ancestors 'none'/)
+
+  const viteCfg = fs.readFileSync('vite.config.js', 'utf8')
+  assert.match(viteCfg, /server\.js/)
+  assert.match(viteCfg, /package\.json/)
+  assert.match(viteCfg, /firestore\.rules/)
+})
+
 

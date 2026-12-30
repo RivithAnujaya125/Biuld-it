@@ -103,6 +103,19 @@ export default async function handler(req, res) {
   const auth = await authenticate(req, res, { mode: 'required' })
   if (!auth) return // authenticate already responded 401
 
+  if (auth.uid) {
+    const userRl = checkRateLimit(req, {
+      limit: 20,
+      windowMs: 60_000,
+      scope: 'verify-uid',
+      subjectKey: auth.uid,
+    })
+    res.setHeader('X-RateLimit-Remaining', String(userRl.remaining))
+    if (!userRl.allowed) {
+      return res.status(429).json({ error: 'Too many verification requests for this account. Please wait a minute and retry.' })
+    }
+  }
+
   let body
   try {
     body = await parseJsonBody(req)

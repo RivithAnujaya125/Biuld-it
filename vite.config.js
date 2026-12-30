@@ -11,6 +11,21 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 3000,
       allowedHosts: true,
+      fs: {
+        deny: [
+          '.env',
+          '.env.*',
+          '*.{crt,pem}',
+          '**/.git/**',
+          'server.js',
+          'package.json',
+          'package-lock.json',
+          'bun.lock',
+          'bun.lockb',
+          'firestore.rules',
+          'api/**',
+        ],
+      },
     },
     preview: {
       host: '0.0.0.0',
@@ -23,15 +38,26 @@ export default defineConfig(({ mode }) => {
         name: 'api-serverless-routes',
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
+            const rawPath = (req.url || '/').split('?')[0]
             if (
-              req.url?.startsWith('/api/verify') ||
-              req.url?.startsWith('/api/generate') ||
-              req.url?.startsWith('/api/milestone')
+              /^\/(\.env|\.git(\/|$)|server\.js$|package\.json$|package-lock\.json$|bun\.lockb?$|firestore\.rules$|api\/_)/.test(
+                rawPath
+              )
+            ) {
+              res.statusCode = 403
+              res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+              res.end('Forbidden')
+              return
+            }
+            if (
+              rawPath.startsWith('/api/verify') ||
+              rawPath.startsWith('/api/generate') ||
+              rawPath.startsWith('/api/milestone')
             ) {
               try {
-                const route = req.url.startsWith('/api/generate')
+                const route = rawPath.startsWith('/api/generate')
                   ? '/api/generate.js'
-                  : req.url.startsWith('/api/milestone')
+                  : rawPath.startsWith('/api/milestone')
                     ? '/api/milestone.js'
                     : '/api/verify.js'
                 const { default: handler } = await server.ssrLoadModule(route)

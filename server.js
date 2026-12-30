@@ -51,12 +51,16 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
-function applySecurityHeaders(res) {
+function applySecurityHeaders(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
   res.setHeader('X-DNS-Prefetch-Control', 'off')
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()')
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
+  if (req?.headers?.['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains')
+  }
   res.setHeader(
     'Content-Security-Policy',
     [
@@ -67,6 +71,7 @@ function applySecurityHeaders(res) {
       "img-src 'self' https: data: blob:",
       "connect-src 'self' https://api.github.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
       "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "frame-ancestors 'none'",
       "object-src 'none'",
       "base-uri 'self'",
     ].join('; ')
@@ -135,7 +140,7 @@ function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
-  applySecurityHeaders(res)
+  applySecurityHeaders(req, res)
   const host = req.headers.host || 'localhost'
   let pathname
   try {
