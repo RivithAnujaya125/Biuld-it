@@ -400,7 +400,7 @@ export default function HomePage({
 
       {/* Architectural notched hero frame inspired by the wireframe blueprint */}
       <section className="relative z-10 bg-[#060709] p-2.5 sm:p-3 lg:p-4">
-        <div className="relative mx-auto flex min-h-[calc(var(--app-svh)-20px)] max-w-[1440px] flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.14] bg-[#0b0d13] sm:min-h-[calc(var(--app-svh)-24px)] sm:rounded-[28px] lg:min-h-[calc(var(--app-svh)-32px)]">
+        <div className="relative mx-auto flex min-h-[calc(100svh-20px)] max-w-[1440px] flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.14] bg-[#0b0d13] sm:min-h-[calc(100svh-24px)] sm:rounded-[28px] lg:min-h-[calc(100svh-32px)]">
           {/* Subtle top sheen & diagonal specular accent letting the global shader shine through */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-white/20 via-white/10 to-transparent" />
