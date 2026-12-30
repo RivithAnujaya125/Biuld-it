@@ -45,7 +45,9 @@ import ProfileSettings from './ProfileSettings'
 import { deleteRoadmap, getUserRoadmaps, renameRoadmap, saveRoadmap } from '../lib/roadmaps'
 import { formatFirestoreUserMessage, isPermissionDeniedError } from '../lib/firebaseErrors'
 import {
+  escapeCsvCell,
   getDuplicatePayload,
+  isSafeHttpsUrl,
   roadmapToMarkdown,
   slugifyTitle,
   sortRoadmaps,
@@ -958,7 +960,7 @@ const TITLES = {
   profile: 'Profile & Theme',
 }
 
-export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRoadmap, onHome }) {
+export default function Dashboard({ onNewRoadmap, onSelectRoadmap, onHome }) {
   const { user, signOut, signInWithGithub } = useAuth()
   const reduce = useReducedMotion()
   const rootRef = useRef(null)
@@ -1005,13 +1007,11 @@ export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRo
     user?.reloadUserInfo?.screenName ||
     user?.displayName?.toLowerCase().replace(/\s+/g, '-') ||
     user?.email?.split('@')[0] ||
-    guestUsername ||
     'builder'
 
   const displayName =
     user?.displayName?.split(' ')[0] ||
     user?.reloadUserInfo?.screenName ||
-    guestUsername ||
     'Builder'
 
   const userInitials =
@@ -1511,16 +1511,8 @@ export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRo
         sub: formatDate(roadmaps[0].createdAt),
       })
     }
-    if (!user) {
-      list.push({
-        id: 'guest',
-        icon: Github,
-        text: 'Sign in with GitHub to save roadmaps to Firestore.',
-        sub: 'Guest mode active',
-      })
-    }
     return list
-  }, [lastVerified, roadmaps, user])
+  }, [lastVerified, roadmaps])
 
   const handleExportCsv = () => {
     if (roadmaps.length === 0) {
@@ -1543,7 +1535,7 @@ export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRo
       }),
     ]
     const csv = rows
-      .map((row) => row.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(','))
+      .map((row) => row.map((c) => escapeCsvCell(c)).join(','))
       .join('\n')
     try {
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
@@ -1766,7 +1758,7 @@ export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRo
                     title={displayName}
                     className="grid h-10 w-10 place-items-center overflow-hidden rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]"
                   >
-                    {user.photoURL ? (
+                    {isSafeHttpsUrl(user.photoURL) ? (
                       <img
                         src={user.photoURL}
                         alt={displayName}
@@ -1796,7 +1788,7 @@ export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRo
               <div className="flex flex-wrap items-center gap-3">
                 <RiseTitle key={view} text={TITLES[view]} />
                 <span className="cb-well rounded-full px-3 py-1 font-mono text-[11px] font-semibold text-[var(--cb-muted)]">
-                  {user ? `@${username}` : guestUsername ? `@${guestUsername} · guest` : 'Guest mode'}
+                  @{username}
                 </span>
               </div>
 
@@ -1967,21 +1959,13 @@ export default function Dashboard({ guestUsername = '', onNewRoadmap, onSelectRo
                       ) : roadmaps.length === 0 ? (
                         <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
                           <p className="cb-muted max-w-sm text-xs">
-                            {user
-                              ? 'You have not saved any roadmaps yet. Create one to start tracking verified milestones.'
-                              : 'Sign in with GitHub to save roadmaps to your account, or generate one in guest mode now.'}
+                            You have not saved any roadmaps yet. Create one to start tracking verified milestones.
                           </p>
                           <div className="flex flex-wrap justify-center gap-2">
                             <button type="button" className="cb-btn cb-btn-ink cb-btn-sm" onClick={onNewRoadmap}>
                               <Plus className="h-3.5 w-3.5" />
                               Generate Roadmap
                             </button>
-                            {!user && (
-                              <button type="button" className="cb-btn cb-btn-sm" onClick={handleSignIn}>
-                                <Github className="h-3.5 w-3.5" />
-                                Sign in with GitHub
-                              </button>
-                            )}
                           </div>
                         </div>
                       ) : (

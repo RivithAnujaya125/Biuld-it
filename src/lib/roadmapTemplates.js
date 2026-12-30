@@ -1,0 +1,93 @@
+/**
+ * One-click quick-start presets that prefill the Generator wizard.
+ */
+export const ROADMAP_TEMPLATES = [
+  {
+    id: 'weekend-hackathon',
+    label: 'Weekend Hackathon',
+    tagline: 'Fast, demo-ready build in 48 hours',
+    values: {
+      skillLevel: 'Intermediate',
+      strongestArea: 'Fullstack',
+      growthFocus: 'AI Integration',
+      goal: 'SE Internship',
+      projectPurpose: 'Live Demo to Share',
+      domainInterest: 'Dev Tools',
+      timeFrame: 'A Weekend',
+      weeklyHours: '10-20 hrs',
+      constraints: { openSource: true, noCrud: true },
+      stack: {
+        languages: ['JavaScript', 'TypeScript'],
+        frameworks: ['React', 'Node.js'],
+        databases: [],
+        cloud: ['Vercel'],
+      },
+    },
+  },
+  {
+    id: 'resume-flagship',
+    label: 'Resume Flagship',
+    tagline: 'High-depth project built to stand out',
+    values: {
+      skillLevel: 'Intermediate',
+      strongestArea: 'Fullstack',
+      growthFocus: 'System Design',
+      goal: 'Fullstack Role',
+      projectPurpose: 'Resume Bullet',
+      domainInterest: 'No Preference',
+      timeFrame: 'A Month+',
+      weeklyHours: '10-20 hrs',
+      constraints: { openSource: true, noCrud: true },
+      stack: {
+        languages: ['TypeScript', 'SQL'],
+        frameworks: ['React', 'Node.js'],
+        databases: ['PostgreSQL'],
+        cloud: ['Docker'],
+      },
+    },
+  },
+  {
+    id: 'open-source-cli',
+    label: 'Open-Source CLI',
+    tagline: 'Ship a clean developer tool on GitHub',
+    values: {
+      skillLevel: 'Intermediate',
+      strongestArea: 'Backend',
+      growthFocus: 'DevOps & Deployment',
+      goal: 'Open Source Contributor',
+      projectPurpose: 'Open Source Contribution',
+      domainInterest: 'Dev Tools',
+      timeFrame: '2 Weeks',
+      weeklyHours: '5-10 hrs',
+      constraints: { openSource: true, noCrud: true },
+      stack: {
+        languages: ['TypeScript', 'Shell'],
+        frameworks: ['Node.js'],
+        databases: [],
+        cloud: ['GitHub Actions'],
+      },
+    },
+  },
+  {
+    id: 'fullstack-learning',
+    label: 'Guided Learning',
+    tagline: 'Balanced scope to master core concepts',
+    values: {
+      skillLevel: 'Beginner',
+      strongestArea: 'Frontend',
+      growthFocus: 'Backend Depth',
+      goal: 'Frontend Role',
+      projectPurpose: 'Pure Learning',
+      domainInterest: 'No Preference',
+      timeFrame: '2 Weeks',
+      weeklyHours: '5-10 hrs',
+      constraints: { openSource: true, noCrud: false },
+      stack: {
+        languages: ['JavaScript', 'HTML/CSS'],
+        frameworks: ['React'],
+        databases: ['SQLite'],
+        cloud: [],
+      },
+    },
+  },
+]

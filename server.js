@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import generateHandler from './api/generate.js'
 import verifyHandler from './api/verify.js'
+import milestoneHandler from './api/milestone.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.resolve(__dirname, 'dist')
@@ -50,9 +51,32 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
+function applySecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  res.setHeader('X-DNS-Prefetch-Control', 'off')
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()')
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self' https://apis.google.com https://www.gstatic.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' https: data: blob:",
+      "connect-src 'self' https://api.github.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com",
+      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+    ].join('; ')
+  )
+}
+
 function sendJson(res, code, body) {
   res.statusCode = code
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store')
   res.end(JSON.stringify(body))
 }
 
@@ -63,6 +87,12 @@ function serveStatic(req, res, pathname) {
   } catch {
     res.statusCode = 400
     res.end('Bad Request')
+    return
+  }
+
+  if (decodedPath.includes('\0') || /(^|\/)\.[^/]+/.test(decodedPath)) {
+    res.statusCode = 403
+    res.end('Forbidden')
     return
   }
 
@@ -105,6 +135,7 @@ function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
+  applySecurityHeaders(res)
   const host = req.headers.host || 'localhost'
   let pathname
   try {
@@ -121,6 +152,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/verify' || pathname === '/api/verify/') {
       return await verifyHandler(req, res)
+    }
+    if (pathname === '/api/milestone' || pathname === '/api/milestone/') {
+      return await milestoneHandler(req, res)
     }
     if (pathname.startsWith('/api/')) {
       return sendJson(res, 404, { error: 'API route not found.' })
@@ -140,6 +174,10 @@ const server = http.createServer(async (req, res) => {
     }
   }
 })
+
+server.requestTimeout = 30_000
+server.headersTimeout = 15_000
+server.keepAliveTimeout = 5_000
 
 const PORT = Number.parseInt(process.env.PORT || '3000', 10)
 const HOST = '0.0.0.0'

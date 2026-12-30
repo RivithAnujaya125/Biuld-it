@@ -10,6 +10,7 @@ import { Progress } from './ui/progress'
 import { PillGroup } from './ui/radio-group'
 import { Textarea } from './ui/textarea'
 import { isReducedMotion, triggerBounce } from '../lib/motion'
+import { ROADMAP_TEMPLATES } from '../lib/roadmapTemplates'
 
 const SKILL_LEVELS = ['Beginner', 'Intermediate', 'Advanced']
 const STRONGEST_AREAS = ['Frontend', 'Backend', 'Fullstack', 'Data', 'DevOps']
@@ -117,13 +118,25 @@ function TagGroup({ label, tags, onAdd, onRemove }) {
           <TagChip key={tag} tag={tag} onRemove={onRemove} />
         ))}
         <div className="border border-dashed border-[#3f3f46] rounded-md px-2 py-1 flex items-center gap-1">
-          <Plus size={8} className="text-textFaint" />
+          <button
+            type="button"
+            onClick={add}
+            aria-label={`Add ${label}`}
+            className="text-textFaint hover:text-accent transition-colors cursor-pointer"
+          >
+            <Plus size={10} />
+          </button>
           <input
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && add()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                add()
+              }
+            }}
             placeholder="Add"
-            className="bg-transparent text-[11px] font-mono text-textFaint placeholder-textFaint outline-none w-10"
+            className="bg-transparent text-[11px] font-mono text-textPrimary placeholder-textFaint outline-none w-20"
           />
         </div>
       </div>
@@ -131,7 +144,7 @@ function TagGroup({ label, tags, onAdd, onRemove }) {
   )
 }
 
-const DRAFT_STORAGE_KEY = 'buildit_wizard_draft_v1'
+export const DRAFT_STORAGE_KEY = 'buildit_wizard_draft_v1'
 
 function loadDraft() {
   try {
@@ -145,12 +158,15 @@ function loadDraft() {
 }
 
 /* ── Main form: 5-step survey wizard ─────────────────────────────────── */
-export default function InputForm({ onGenerate, onOpenDashboard, onBackToHero }) {
+export default function InputForm({ initialStep = 0, onGenerate, onOpenDashboard, onBackToHero }) {
   const initialDraft = useRef(loadDraft()).current
   // ── state (restored from localStorage draft when present) ──
-  const [step, setStep] = useState(0)
+  const [step, setStep] = useState(
+    Math.min(Math.max(Number(initialStep) || 0, 0), STEPS.length - 1)
+  )
   const [direction, setDirection] = useState(1)
   const [stepError, setStepError] = useState('')
+  const [activeTemplate, setActiveTemplate] = useState('')
   const [skillLevel, setSkillLevel] = useState(initialDraft?.skillLevel || 'Intermediate')
   const [strongestArea, setStrongestArea] = useState(initialDraft?.strongestArea || 'Frontend')
   const [growthFocus, setGrowthFocus] = useState(
@@ -318,14 +334,31 @@ export default function InputForm({ onGenerate, onOpenDashboard, onBackToHero })
   const removeFromStack = (group, tag) =>
     setStack((s) => ({ ...s, [group]: s[group].filter((t) => t !== tag) }))
 
+  const applyTemplate = (tpl) => {
+    const v = tpl.values
+    setActiveTemplate(tpl.id)
+    setSkillLevel(v.skillLevel)
+    setStrongestArea(v.strongestArea)
+    setGrowthFocus(v.growthFocus)
+    setGrowthTouched(true)
+    setGoal(v.goal)
+    setCustomGoal('')
+    setProjectPurpose(v.projectPurpose)
+    setDomainInterest(v.domainInterest)
+    setTimeFrame(v.timeFrame)
+    setWeeklyHours(v.weeklyHours)
+    setConstraints({ ...v.constraints })
+    setStack({
+      languages: [...(v.stack.languages || [])],
+      frameworks: [...(v.stack.frameworks || [])],
+      databases: [...(v.stack.databases || [])],
+      cloud: [...(v.stack.cloud || [])],
+    })
+  }
+
   // ── submit (same payload shape as before, plus 3 additive fields) ──
   const handleSubmit = (e) => {
     triggerBounce(e.currentTarget)
-    try {
-      window.localStorage.removeItem(DRAFT_STORAGE_KEY)
-    } catch {
-      // ignore storage errors
-    }
     onGenerate({
       skillLevel,
       strongestArea,
@@ -396,6 +429,37 @@ export default function InputForm({ onGenerate, onOpenDashboard, onBackToHero })
         <div ref={stepBodyRef} className="flex flex-col gap-6 min-h-[280px]">
           {step === 0 && (
             <>
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold uppercase text-textMuted">Quick-Start Presets</label>
+                  <span className="font-mono text-[10px] text-textFaint">prefills all steps</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {ROADMAP_TEMPLATES.map((tpl) => {
+                    const selected = activeTemplate === tpl.id
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={(e) => {
+                          triggerBounce(e.currentTarget)
+                          applyTemplate(tpl)
+                        }}
+                        className={`text-left rounded-md border px-3 py-2 transition cursor-pointer ${
+                          selected
+                            ? 'border-accent bg-accent/10'
+                            : 'border-border bg-surfaceMuted hover:border-textFaint'
+                        }`}
+                      >
+                        <div className={`text-xs font-semibold ${selected ? 'text-accent' : 'text-textPrimary'}`}>
+                          {tpl.label}
+                        </div>
+                        <div className="text-[11px] font-mono text-textFaint mt-0.5">{tpl.tagline}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
               <div className="flex flex-col gap-2.5">
                 <label className="text-xs font-semibold uppercase text-textMuted">Experience Level</label>
                 <PillGroup name="skillLevel" ariaLabel="Experience level" value={skillLevel} onChange={setSkillLevel} options={SKILL_LEVELS} />

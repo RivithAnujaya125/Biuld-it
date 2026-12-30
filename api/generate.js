@@ -4,6 +4,7 @@ import {
   parseJsonBody,
   checkRateLimit,
   authenticate,
+  stripControlChars,
 } from './_shared.js'
 import { generateStructuredJson, DEFAULT_MODEL } from './_gemini.js'
 
@@ -39,18 +40,26 @@ const SCHEMA = {
 
 function flattenStack(stack) {
   if (!stack) return []
-  if (Array.isArray(stack)) return stack.filter(Boolean).map(String)
-  return [
-    ...(stack.languages || []),
-    ...(stack.frameworks || []),
-    ...(stack.databases || []),
-    ...(stack.cloud || []),
-  ].filter(Boolean).map(String)
+  const items = Array.isArray(stack)
+    ? stack
+    : typeof stack === 'object'
+      ? [
+          ...(Array.isArray(stack.languages) ? stack.languages : []),
+          ...(Array.isArray(stack.frameworks) ? stack.frameworks : []),
+          ...(Array.isArray(stack.databases) ? stack.databases : []),
+          ...(Array.isArray(stack.cloud) ? stack.cloud : []),
+        ]
+      : []
+  return items
+    .filter((v) => typeof v === 'string' && v.trim())
+    .slice(0, 30)
+    .map((v) => clampStr(v, 50))
+    .filter(Boolean)
 }
 
 function clampStr(v, max = 2000) {
   if (typeof v !== 'string') return ''
-  return v.slice(0, max)
+  return stripControlChars(v).trim().slice(0, max)
 }
 
 export default async function handler(req, res) {
@@ -65,21 +74,23 @@ export default async function handler(req, res) {
   }
 
   // Rate limit: generation is cheap-ish but still LLM-backed.
-  const rl = checkRateLimit(req, { limit: 20, windowMs: 60_000 })
+  const rl = checkRateLimit(req, { limit: 20, windowMs: 60_000, scope: 'generate' })
   res.setHeader('X-RateLimit-Remaining', String(rl.remaining))
   if (!rl.allowed) {
     return res.status(429).json({ error: 'Too many requests. Please wait a minute and retry.' })
   }
 
-  // Optional auth: attach uid if a valid token is supplied, stay open otherwise.
-  // Set REQUIRE_AUTH=true to force sign-in for generation.
-  await authenticate(req, res, { mode: 'optional' })
-  if (res.writableEnded || res.finished) return
+  // Enforce Firebase sign-in for roadmap generation.
+  const auth = await authenticate(req, res, { mode: 'required' })
+  if (!auth) return
 
   let body
   try {
     body = await parseJsonBody(req)
-  } catch {
+  } catch (err) {
+    if (err?.statusCode === 413) {
+      return res.status(413).json({ error: 'Request payload is too large.' })
+    }
     return res.status(400).json({ error: 'Malformed JSON body.' })
   }
 
@@ -97,7 +108,10 @@ export default async function handler(req, res) {
     priorProjects = '',
   } = body || {}
 
-  if (!goal && !priorProjects) {
+  const cleanGoal = typeof goal === 'string' ? goal.trim() : ''
+  const cleanPrior = typeof priorProjects === 'string' ? priorProjects.trim() : ''
+
+  if (!cleanGoal && !cleanPrior) {
     // goal is the main signal; require at least something meaningful
     return res.status(400).json({ error: 'Career goal is required.' })
   }
@@ -123,8 +137,8 @@ export default async function handler(req, res) {
       ? `\nPreferred domain: ${clampStr(domainInterest, 100)}`
       : ''
 
-  const priorBlock = priorProjects
-    ? `\nProjects the student has already built (avoid suggesting something too similar):\n${clampStr(priorProjects, 2000)}`
+  const priorBlock = cleanPrior
+    ? `\nProjects the student has already built (avoid suggesting something too similar):\n${clampStr(cleanPrior, 2000)}`
     : ''
 
   const growthLine = growthFocus
@@ -165,13 +179,20 @@ export default async function handler(req, res) {
       schema: SCHEMA,
       thinkingLevel: THINKING_LEVEL,
     })
+    if (!data || typeof data !== 'object' || !data.project_title || !Array.isArray(data.milestones) || data.milestones.length === 0) {
+      return res.status(502).json({
+        error: 'Generated roadmap was incomplete. Please try again.',
+      })
+    }
     return res.status(200).json({
       ...data,
+      tech_stack: Array.isArray(data.tech_stack) ? data.tech_stack : [],
       generatedWith: modelUsed,
       thinkingLevel,
     })
   } catch (err) {
-    const statusCode = err?.statusCode === 500 ? 500 : 502
+    const rawCode = Number(err?.statusCode || 0)
+    const statusCode = [400, 401, 403, 429, 500, 502, 503].includes(rawCode) ? rawCode : 502
     return res.status(statusCode).json({
       error: err?.message || 'Gemini generation failed.',
     })

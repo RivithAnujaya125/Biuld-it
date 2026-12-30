@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "node --test",
-    "check": "node --check server.js api/_shared.js api/_gemini.js api/generate.js api/verify.js"
+    "check": "node --check server.js api/_shared.js api/_gemini.js api/generate.js api/verify.js api/milestone.js"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

@@ -5,6 +5,7 @@ import {
   getGeminiApiKey,
   checkRateLimit,
   authenticate,
+  stripControlChars,
 } from './_shared.js'
 import { generateStructuredJson, DEFAULT_MODEL } from './_gemini.js'
 
@@ -92,36 +93,50 @@ export default async function handler(req, res) {
   }
 
   // Rate limit: verification fans out to GitHub + Gemini, keep it tight.
-  // Authenticated callers get a higher budget than anonymous ones.
-  const authHeader = req.headers?.authorization || req.headers?.Authorization
-  const authedLimit = authHeader ? 30 : 10
-  const rl = checkRateLimit(req, { limit: authedLimit, windowMs: 60_000 })
+  const rl = checkRateLimit(req, { limit: 30, windowMs: 60_000, scope: 'verify' })
   res.setHeader('X-RateLimit-Remaining', String(rl.remaining))
   if (!rl.allowed) {
     return res.status(429).json({ error: 'Too many verification requests. Please wait a minute and retry.' })
   }
 
-  // Optional auth by default; set REQUIRE_AUTH=true to force sign-in.
-  const auth = await authenticate(req, res, { mode: 'optional' })
+  // Enforce Firebase sign-in for repository verification.
+  const auth = await authenticate(req, res, { mode: 'required' })
   if (!auth) return // authenticate already responded 401
 
   let body
   try {
     body = await parseJsonBody(req)
-  } catch {
+  } catch (err) {
+    if (err?.statusCode === 413) {
+      return res.status(413).json({ error: 'Request payload is too large.' })
+    }
     return res.status(400).json({ error: 'Malformed JSON body.' })
   }
 
-  const { repoUrl, milestones, techStack, tech_stack } = body
-  const finalTechStack = techStack || tech_stack || []
+  const { repoUrl, milestones: rawMilestones, techStack, tech_stack } = body || {}
+  const sanitizeText = (v, max) =>
+    typeof v === 'string'
+      ? stripControlChars(v).trim().slice(0, max)
+      : ''
 
-  if (!repoUrl) {
+  const rawStack = Array.isArray(techStack || tech_stack) ? (techStack || tech_stack) : []
+  const finalTechStack = rawStack.slice(0, 40).map((s) => sanitizeText(s, 60)).filter(Boolean)
+
+  if (!repoUrl || typeof repoUrl !== 'string') {
     return res.status(400).json({ error: 'GitHub repository URL is required.' })
   }
 
-  if (!milestones || !Array.isArray(milestones) || milestones.length === 0) {
+  if (!Array.isArray(rawMilestones) || rawMilestones.length === 0) {
     return res.status(400).json({ error: 'A list of milestones is required for verification.' })
   }
+  if (rawMilestones.length > 30) {
+    return res.status(400).json({ error: 'A maximum of 30 milestones can be verified at once.' })
+  }
+  const milestones = rawMilestones.map((m, idx) => ({
+    title: sanitizeText(m?.title, 160) || `Milestone ${idx + 1}`,
+    description: sanitizeText(m?.description, 1000),
+    estimated_time: sanitizeText(m?.estimated_time, 60) || 'N/A',
+  }))
 
   const parsed = parseGitHubUrl(repoUrl)
   if (!parsed) {
@@ -154,7 +169,10 @@ export default async function handler(req, res) {
   // Step 1: Fetch repository metadata
   let repoData
   try {
-    const repoRes = await fetch(`https://api.github.com/repos/${encodedOwner}/${encodedRepo}`, { headers: ghHeaders })
+    const repoRes = await fetch(`https://api.github.com/repos/${encodedOwner}/${encodedRepo}`, {
+      headers: ghHeaders,
+      signal: AbortSignal.timeout(10_000),
+    })
     if (repoRes.status === 404) {
       return res.status(404).json({ error: 'Repo not found or private — make it public to verify' })
     }
@@ -173,6 +191,9 @@ export default async function handler(req, res) {
       })
     }
     repoData = await repoRes.json()
+    if (repoData?.private) {
+      return res.status(403).json({ error: 'Only public repositories can be verified.' })
+    }
   } catch (err) {
     return res.status(502).json({ error: `Failed to connect to GitHub: ${err.message}` })
   }
@@ -184,7 +205,8 @@ export default async function handler(req, res) {
   let tree
   try {
     const treeRes = await fetch(`https://api.github.com/repos/${encodedOwner}/${encodedRepo}/git/trees/${encodedBranch}?recursive=1`, {
-      headers: ghHeaders
+      headers: ghHeaders,
+      signal: AbortSignal.timeout(10_000),
     })
     if (treeRes.status === 404 || treeRes.status === 409) {
       // Empty repo with no commits
@@ -216,7 +238,7 @@ export default async function handler(req, res) {
       })
     }
     const treeJson = await treeRes.json()
-    tree = treeJson.tree || []
+    tree = (Array.isArray(treeJson.tree) ? treeJson.tree : []).slice(0, 1500)
   } catch (err) {
     return res.status(502).json({ error: `Failed to fetch file tree from GitHub: ${err.message}` })
   }
@@ -268,9 +290,12 @@ export default async function handler(req, res) {
           const encodedFilePath = encodePathSegments(file.path)
           // raw.githubusercontent.com does not consume GitHub REST API rate limits
           const rawRes = await fetch(
-            `https://raw.githubusercontent.com/${encodedOwner}/${encodedRepo}/${encodedBranch}/${encodedFilePath}`
+            `https://raw.githubusercontent.com/${encodedOwner}/${encodedRepo}/${encodedBranch}/${encodedFilePath}`,
+            { signal: AbortSignal.timeout(8_000) }
           )
           if (!rawRes.ok) return null
+          const declaredLen = Number(rawRes.headers.get('content-length') || 0)
+          if (declaredLen > MAX_SINGLE_FILE_CHARS * 4) return null
           let text = await rawRes.text()
           if (text.length > MAX_SINGLE_FILE_CHARS) {
             text = text.slice(0, MAX_SINGLE_FILE_CHARS) + '\n\n// [Truncated: File exceeded 60KB limit]'
@@ -399,7 +424,8 @@ Be precise, objective, and constructive. Return valid JSON matching the schema.`
     activeModelUsed = modelUsed
     activeThinkingLevel = thinkingLevel
   } catch (err) {
-    const statusCode = err?.statusCode === 500 ? 500 : 502
+    const rawCode = Number(err?.statusCode || 0)
+    const statusCode = [400, 401, 403, 429, 500, 502, 503].includes(rawCode) ? rawCode : 502
     return res.status(statusCode).json({
       error: `Gemini verification failed: ${err?.message || 'No response from model'}`
     })

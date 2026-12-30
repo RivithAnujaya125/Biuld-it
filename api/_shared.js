@@ -2,17 +2,51 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 
-// ---- CORS ----
+// ---- Security Headers & CORS ----
+export function setApiSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-DNS-Prefetch-Control', 'off')
+}
+
+export function stripControlChars(value) {
+  let out = ''
+  const str = typeof value === 'string' ? value : ''
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+      out += str[i]
+    }
+  }
+  return out
+}
+
 export function setCors(req, res) {
+  setApiSecurityHeaders(res)
   const allowed = (process.env.ALLOWED_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean)
   const origin = req.headers?.origin
   const isProd = process.env.NODE_ENV === 'production'
+  const hasAuth = Boolean(req.headers?.authorization || req.headers?.Authorization)
+  let isSameHostOrLocal = false
+  if (origin) {
+    try {
+      const originUrl = new URL(origin)
+      const reqHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim()
+      isSameHostOrLocal =
+        (reqHost && originUrl.host === reqHost) ||
+        originUrl.hostname === 'localhost' ||
+        originUrl.hostname === '127.0.0.1'
+    } catch {
+      isSameHostOrLocal = false
+    }
+  }
   if (allowed.length > 0 && origin && allowed.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
-  } else if (allowed.length === 0 && !isProd) {
-    // Allow local dev convenience only; in production requests stay same-origin unless ALLOWED_ORIGIN is configured.
-    res.setHeader('Access-Control-Allow-Origin', '*')
+  } else if (allowed.length === 0 && !isProd && !hasAuth && origin && isSameHostOrLocal) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -34,16 +68,56 @@ export function polyfillRes(res) {
   }
 }
 
-export async function parseJsonBody(req) {
-  if (req.body && typeof req.body === 'object') return req.body
+const MAX_BODY_BYTES = 256 * 1024 // 256 KB
+
+export async function parseJsonBody(req, { maxBytes = MAX_BODY_BYTES } = {}) {
+  if (req.body && typeof req.body === 'object') {
+    const approxSize = Buffer.byteLength(JSON.stringify(req.body), 'utf8')
+    if (approxSize > maxBytes) {
+      const err = new Error('Request payload too large.')
+      err.statusCode = 413
+      throw err
+    }
+    return req.body
+  }
   if (typeof req.body === 'string' && req.body.length > 0) {
+    if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+      const err = new Error('Request payload too large.')
+      err.statusCode = 413
+      throw err
+    }
     return JSON.parse(req.body)
   }
+  const declaredLen = Number(req.headers?.['content-length'] || 0)
+  if (declaredLen > maxBytes) {
+    const err = new Error('Request payload too large.')
+    err.statusCode = 413
+    throw err
+  }
   const raw = await new Promise((resolve, reject) => {
-    let acc = ''
-    req.on('data', (c) => { acc += c })
-    req.on('end', () => resolve(acc))
-    req.on('error', reject)
+    const chunks = []
+    let total = 0
+    let done = false
+    req.on('data', (c) => {
+      if (done) return
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
+      total += buf.length
+      if (total > maxBytes) {
+        done = true
+        const err = new Error('Request payload too large.')
+        err.statusCode = 413
+        req.destroy?.()
+        reject(err)
+        return
+      }
+      chunks.push(buf)
+    })
+    req.on('end', () => {
+      if (!done) resolve(Buffer.concat(chunks).toString('utf8'))
+    })
+    req.on('error', (err) => {
+      if (!done) reject(err)
+    })
   })
   if (!raw) return {}
   return JSON.parse(raw)
@@ -68,11 +142,14 @@ export function getGeminiApiKey() {
 // ---- Minimal in-memory rate limiter (per-IP, sliding window) ----
 // NOTE: per-process only. For multi-instance production use Redis/Upstash.
 const buckets = new Map()
-export function checkRateLimit(req, { limit = 20, windowMs = 60_000 } = {}) {
-  const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim()
-    || req.socket?.remoteAddress || 'unknown'
+export function checkRateLimit(req, { limit = 20, windowMs = 60_000, scope = 'default' } = {}) {
+  const realIp = typeof req.headers?.['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : ''
+  const forwarded = typeof req.headers?.['x-forwarded-for'] === 'string'
+    ? req.headers['x-forwarded-for'].split(',').map(s => s.trim()).filter(Boolean)
+    : []
+  const ip = realIp || forwarded[forwarded.length - 1] || req.socket?.remoteAddress || 'unknown'
   const now = Date.now()
-  const key = `${ip}`
+  const key = `${scope}:${ip}`
   let entry = buckets.get(key)
   if (!entry || now - entry.start > windowMs) {
     entry = { start: now, count: 0 }
@@ -98,7 +175,10 @@ let certCache = { keys: null, expiresAt: 0 }
 async function getGoogleCerts() {
   const now = Date.now()
   if (certCache.keys && now < certCache.expiresAt) return certCache.keys
-  const res = await fetch('https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com')
+  const res = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+    { signal: AbortSignal.timeout(8_000) }
+  )
   if (!res.ok) throw new Error('Failed to fetch Google certs')
   const keys = await res.json()
   const cc = res.headers.get('cache-control') || ''
@@ -137,7 +217,9 @@ export async function verifyFirebaseIdToken(idToken) {
   if (iss !== `https://securetoken.google.com/${projectId}`) {
     return { valid: false, error: 'Token issuer mismatch' }
   }
-  if (!payload.sub) return { valid: false, error: 'Token missing sub' }
+  if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) {
+    return { valid: false, error: 'Token missing or invalid sub' }
+  }
   // signature check
   try {
     const certs = await getGoogleCerts()
@@ -160,14 +242,15 @@ export function getBearerToken(req) {
   return m ? m[1].trim() : null
 }
 
-// Auth mode: 'required' enforces token; 'optional' attaches user if present.
-// Set REQUIRE_AUTH=true to enforce on verify endpoint.
-export async function authenticate(req, res, { mode = 'optional' } = {}) {
-  const enforced = process.env.REQUIRE_AUTH === 'true' || mode === 'required'
+// Auth mode: 'required' enforces a valid Firebase ID token by default.
+// Only an explicit server-side REQUIRE_AUTH=false relaxes enforcement.
+export async function authenticate(req, res, { mode = 'required' } = {}) {
+  const explicitlyDisabled = process.env.REQUIRE_AUTH === 'false'
+  const enforced = !explicitlyDisabled && (process.env.REQUIRE_AUTH === 'true' || mode === 'required')
   const token = getBearerToken(req)
   if (!token) {
     if (enforced) {
-      res.status(401).json({ error: 'Authentication required. Sign in and retry.' })
+      res.status(401).json({ error: 'Authentication required. Sign in with GitHub and retry.' })
       return null
     }
     return { anonymous: true }
@@ -178,7 +261,6 @@ export async function authenticate(req, res, { mode = 'optional' } = {}) {
       res.status(401).json({ error: `Invalid auth token: ${result.error}` })
       return null
     }
-    // optional mode: treat invalid token as anonymous but log
     console.warn('Ignoring invalid ID token:', result.error)
     return { anonymous: true }
   }

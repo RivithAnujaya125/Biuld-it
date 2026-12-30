@@ -1,17 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseGitHubUrl } from '../api/verify.js'
-import { checkRateLimit, getBearerToken } from '../api/_shared.js'
+import { authenticate, checkRateLimit, getBearerToken, parseJsonBody } from '../api/_shared.js'
 import {
   formatFirestoreUserMessage,
   isPermissionDeniedError,
 } from '../src/lib/firebaseErrors.js'
 import {
+  escapeCsvCell,
   getDuplicatePayload,
+  isSafeHttpsUrl,
   roadmapToMarkdown,
   slugifyTitle,
   sortRoadmaps,
 } from '../src/lib/roadmapActions.js'
+import { buildGitHubIssuesMarkdown, buildStarterReadme } from '../src/lib/roadmapExport.js'
+import { decodeSharedProof, encodeSharedProof } from '../src/lib/shareRoadmap.js'
+import {
+  appendVerificationHistory,
+  buildVerificationSnapshot,
+  computeVerificationDiff,
+} from '../src/lib/progressDiff.js'
+import { ROADMAP_TEMPLATES } from '../src/lib/roadmapTemplates.js'
 
 test('parseGitHubUrl accepts full HTTPS URLs and owner/repo shorthand', () => {
   assert.deepEqual(parseGitHubUrl('https://github.com/octocat/hello-world'), {
@@ -147,3 +157,147 @@ test('roadmapToMarkdown formats checked milestones cleanly', () => {
   assert.match(md, /- \[x\] \*\*Editor\*\* _\(2 days\)_/)
   assert.match(md, /- \[ \] \*\*Export\*\* _\(1 day\)_/)
 })
+
+test('escapeCsvCell neutralizes spreadsheet formula prefixes and quotes delimiters', () => {
+  assert.equal(escapeCsvCell('=CMD|"/C calc"!A0'), '"\'=CMD|""/C calc""!A0"')
+  assert.equal(escapeCsvCell('+1+2'), "'+1+2")
+  assert.equal(escapeCsvCell('@SUM(A1)'), "'@SUM(A1)")
+  assert.equal(escapeCsvCell('Normal, Title'), '"Normal, Title"')
+  assert.equal(escapeCsvCell('Simple'), 'Simple')
+})
+
+test('isSafeHttpsUrl allows only https URLs', () => {
+  assert.equal(isSafeHttpsUrl('https://avatars.githubusercontent.com/u/1?v=4'), true)
+  assert.equal(isSafeHttpsUrl('http://example.com/a.png'), false)
+  assert.equal(isSafeHttpsUrl('javascript:alert(1)'), false)
+  assert.equal(isSafeHttpsUrl('data:image/svg+xml,<svg/>'), false)
+  assert.equal(isSafeHttpsUrl(''), false)
+})
+
+test('parseJsonBody rejects oversized payloads with statusCode 413', async () => {
+  const big = 'a'.repeat(300)
+  await assert.rejects(
+    () => parseJsonBody({ body: JSON.stringify({ x: big }) }, { maxBytes: 100 }),
+    (err) => err?.statusCode === 413
+  )
+})
+
+test('checkRateLimit isolates buckets by scope', () => {
+  const req = { headers: { 'x-real-ip': '198.51.100.7' } }
+  assert.equal(checkRateLimit(req, { limit: 1, scope: 'generate' }).allowed, true)
+  assert.equal(checkRateLimit(req, { limit: 1, scope: 'generate' }).allowed, false)
+  assert.equal(checkRateLimit(req, { limit: 1, scope: 'verify' }).allowed, true)
+})
+
+test('ROADMAP_TEMPLATES provides valid quick-start presets', () => {
+  assert.ok(ROADMAP_TEMPLATES.length >= 4)
+  for (const tpl of ROADMAP_TEMPLATES) {
+    assert.ok(tpl.id && tpl.label && tpl.values.goal && tpl.values.timeFrame)
+  }
+})
+
+test('buildStarterReadme and buildGitHubIssuesMarkdown include manual checks and notes', () => {
+  const roadmap = {
+    project_title: 'CachePulse',
+    description: 'CLI cache inspector',
+    tech_stack: ['TypeScript', 'Node.js'],
+    milestones: [
+      { title: 'Parser', description: 'Read cache files', estimated_time: 'Day 1' },
+      { title: 'Report', description: 'Print stats', estimated_time: 'Day 2' },
+    ],
+  }
+  const readme = buildStarterReadme(roadmap, {
+    manualChecks: { 0: true },
+    notes: { 0: 'Used streaming reader' },
+  })
+  assert.match(readme, /# CachePulse/)
+  assert.match(readme, /1\/2 Complete/)
+  assert.match(readme, /- \[x\] \*\*Parser\*\*/)
+  assert.match(readme, /Used streaming reader/)
+
+  const issues = buildGitHubIssuesMarkdown(roadmap)
+  assert.match(issues, /## Issue 1: Parser/)
+  assert.match(issues, /## Issue 2: Report/)
+})
+
+test('encodeSharedProof and decodeSharedProof round-trip safely and reject bad input', () => {
+  const encoded = encodeSharedProof(
+    {
+      project_title: 'LogSift',
+      description: 'Fast log viewer',
+      tech_stack: ['React', 'TypeScript'],
+      verification: {
+        repo: 'octocat/logsift',
+        milestone_statuses: [{ milestone_index: 0, status: 'Complete' }],
+      },
+      milestones: [{ title: 'Parser', description: 'Stream NDJSON', estimated_time: 'Day 1 - 2' }],
+    },
+    { manualChecks: {} }
+  )
+  const decoded = decodeSharedProof(encoded)
+  assert.equal(decoded.project_title, 'LogSift')
+  assert.equal(decoded.repo, 'octocat/logsift')
+  assert.equal(decoded.milestone_statuses[0].status, 'Complete')
+  assert.equal(decodeSharedProof('not-valid!!!'), null)
+  assert.equal(decodeSharedProof('a'.repeat(13_000)), null)
+})
+
+test('computeVerificationDiff detects milestone progressions and history caps cleanly', () => {
+  const milestones = [{ title: 'Setup' }, { title: 'Core' }]
+  const prev = buildVerificationSnapshot(
+    {
+      repo: 'octocat/demo',
+      verifiedAt: '2026-12-01T00:00:00Z',
+      milestone_statuses: [
+        { milestone_index: 0, status: 'In Progress' },
+        { milestone_index: 1, status: 'Not Started' },
+      ],
+    },
+    2
+  )
+  const next = {
+    repo: 'octocat/demo',
+    verifiedAt: '2026-12-02T00:00:00Z',
+    milestone_statuses: [
+      { milestone_index: 0, status: 'Complete' },
+      { milestone_index: 1, status: 'In Progress' },
+    ],
+  }
+  const diff = computeVerificationDiff(prev, next, milestones)
+  assert.equal(diff.completedDelta, 1)
+  assert.equal(diff.changes.length, 2)
+  assert.equal(diff.changes[0].after, 'Complete')
+
+  let hist = []
+  for (let i = 0; i < 12; i++) {
+    hist = appendVerificationHistory(hist, { verifiedAt: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00Z` })
+  }
+  assert.equal(hist.length, 8)
+})
+
+test('authenticate rejects missing or invalid tokens with 401 by default', async () => {
+  const makeRes = () => {
+    const out = { statusCode: 200, body: null }
+    out.status = (code) => {
+      out.statusCode = code
+      return out
+    }
+    out.json = (data) => {
+      out.body = data
+      return out
+    }
+    return out
+  }
+
+  const resMissing = makeRes()
+  const authMissing = await authenticate({ headers: {} }, resMissing)
+  assert.equal(authMissing, null)
+  assert.equal(resMissing.statusCode, 401)
+  assert.match(resMissing.body.error, /Authentication required/i)
+
+  const resBad = makeRes()
+  const authBad = await authenticate({ headers: { authorization: 'Bearer not-a-jwt' } }, resBad)
+  assert.equal(authBad, null)
+  assert.equal(resBad.statusCode, 401)
+})
+

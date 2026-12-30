@@ -68,7 +68,8 @@ service cloud.firestore {
         && isValidOptionalString(data, 'weeklyHours', 80)
         && (!('tech_stack' in data) || (data.tech_stack is list && data.tech_stack.size() <= 40 && (data.tech_stack.size() == 0 || data.tech_stack[0] is string)))
         && data.milestones is list && data.milestones.size() <= 30 && (data.milestones.size() == 0 || data.milestones[0] is map)
-        && (!('verification' in data) || data.verification is map);
+        && (!('verification' in data) || (data.verification is map && data.verification.size() <= 15))
+        && (!('lastVerifiedAt' in data) || data.lastVerifiedAt == request.time);
     }
 
     // Per-user profile extras (e.g. optional phone number) — strictly private to the owner

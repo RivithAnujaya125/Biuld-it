@@ -1,13 +1,16 @@
 import { useState, useRef, useLayoutEffect, useEffect } from 'react'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { Loader2, X } from 'lucide-react'
 import HeroLogin from './components/HeroLogin'
 import HomePage from './pages/HomePage'
-import InputForm from './components/InputForm'
+import InputForm, { DRAFT_STORAGE_KEY } from './components/InputForm'
 import LoadingState from './components/LoadingState'
 import ResultsScreen from './components/ResultsScreen'
+import SharedProofView from './components/SharedProofView'
 import Dashboard from './components/Dashboard'
 import { generateRoadmap } from './lib/gemini'
+import { decodeSharedProof } from './lib/shareRoadmap'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { saveRoadmap } from './lib/roadmaps'
 import { formatFirestoreUserMessage, isPermissionDeniedError } from './lib/firebaseErrors'
@@ -15,15 +18,8 @@ import { isReducedMotion } from './lib/motion'
 
 gsap.registerPlugin(ScrollTrigger)
 
-const GUEST_KEY = 'buildit_guest_username'
-
-function readStoredGuest() {
-  try {
-    return window.localStorage.getItem(GUEST_KEY) || ''
-  } catch {
-    return ''
-  }
-}
+const LEGACY_GUEST_KEY = 'buildit_guest_username'
+const PROTECTED_VIEWS = new Set(['home', 'input', 'loading', 'results', 'dashboard'])
 
 function viewToHash(viewName) {
   if (viewName === 'input') return '#generator'
@@ -31,59 +27,72 @@ function viewToHash(viewName) {
 }
 
 function AppContent() {
-  // 'hero' = login gate | 'home' = Welcome homepage (post-login)
-  const [view, setView] = useState('hero') // 'hero' | 'home' | 'input' | 'loading' | 'results' | 'dashboard'
+  // 'hero' = mandatory GitHub sign-in gate | 'proof' = public read-only shared link
+  const [view, setView] = useState('hero') // 'hero' | 'home' | 'input' | 'loading' | 'results' | 'dashboard' | 'proof'
+  const [inputInitialStep, setInputInitialStep] = useState(0)
+  const [sharedProof, setSharedProof] = useState(null)
   const [inputs, setInputs] = useState(null)
   const [result, setResult] = useState(null)
-  const [guestUsername, setGuestUsername] = useState(() => readStoredGuest())
+  const [authNotice, setAuthNotice] = useState('')
+  const [pendingView, setPendingView] = useState(null)
   const [error, setError] = useState(null)
   const viewContainerRef = useRef(null)
-  const isTransitioningRef = useRef(false)
+  const transitionIdRef = useRef(0)
   const resultRef = useRef(null)
-  const { user } = useAuth()
+  const hasInitializedHashRef = useRef(false)
+  const isFirstSyncRef = useRef(true)
+  const { user, loading: authLoading } = useAuth()
 
   useEffect(() => {
     resultRef.current = result
   }, [result])
 
-  const updateGuestUsername = (nextName) => {
-    const clean = String(nextName || '').trim().replace(/^@/, '')
-    setGuestUsername(clean)
+  // Clear any legacy guest username stored before sign-in enforcement
+  useEffect(() => {
     try {
-      if (clean) window.localStorage.setItem(GUEST_KEY, clean)
-      else window.localStorage.removeItem(GUEST_KEY)
+      window.localStorage.removeItem(LEGACY_GUEST_KEY)
     } catch {
       // ignore storage errors
     }
-  }
+  }, [])
 
-  // Smooth GSAP screen transition helper (150ms fade-out -> 200ms fade-in)
+  // Smooth GSAP screen transition helper with stale-transition cancellation
   const transitionTo = (nextView, updateFn) => {
-    if (isReducedMotion()) {
-      if (updateFn) updateFn()
-      setView(nextView)
+    if (PROTECTED_VIEWS.has(nextView) && !user) {
+      setPendingView(nextView)
+      setAuthNotice('Sign in with GitHub to access this page.')
+      if (view !== 'hero') {
+        setView('hero')
+      }
       return
     }
 
+    const thisTransitionId = ++transitionIdRef.current
     const container = viewContainerRef.current
-    if (!container || isTransitioningRef.current) {
+
+    if (container) {
+      gsap.killTweensOf(container)
+    }
+
+    if (isReducedMotion() || !container) {
+      if (container) gsap.set(container, { opacity: 1 })
       if (updateFn) updateFn()
       setView(nextView)
+      window.scrollTo(0, 0)
       return
     }
 
-    isTransitioningRef.current = true
-    // Outgoing screen fades out (150ms)
     gsap.to(container, {
       opacity: 0,
       duration: 0.15,
       ease: 'power2.in',
       onComplete: () => {
+        if (transitionIdRef.current !== thisTransitionId) return
         if (updateFn) updateFn()
         setView(nextView)
         window.scrollTo(0, 0)
         requestAnimationFrame(() => {
-          // Incoming screen fades in (200ms)
+          if (transitionIdRef.current !== thisTransitionId) return
           gsap.fromTo(
             container,
             { opacity: 0 },
@@ -92,8 +101,9 @@ function AppContent() {
               duration: 0.2,
               ease: 'power2.out',
               onComplete: () => {
-                isTransitioningRef.current = false
-                ScrollTrigger.refresh()
+                if (transitionIdRef.current === thisTransitionId) {
+                  ScrollTrigger.refresh()
+                }
               },
             }
           )
@@ -102,21 +112,20 @@ function AppContent() {
     })
   }
 
-  // Support bidirectional hash routing (#hero, #home, #generator, #results, #dashboard)
-  useEffect(() => {
-    const syncHash = (nextView) => {
-      if (nextView === 'loading') return
-      const target = viewToHash(nextView)
-      if (window.location.hash !== target) {
-        window.history.replaceState(null, '', target)
-      }
-    }
-    syncHash(view)
-  }, [view])
-
+  // Handle initial hash & live hashchange events
   useEffect(() => {
     const handleHash = () => {
-      const hash = window.location.hash.replace('#', '')
+      const rawHash = window.location.hash || ''
+      if (rawHash.startsWith('#proof=')) {
+        const decoded = decodeSharedProof(rawHash.slice('#proof='.length))
+        if (decoded) {
+          setSharedProof(decoded)
+          setView('proof')
+          hasInitializedHashRef.current = true
+          return
+        }
+      }
+      const hash = rawHash.replace('#', '')
       let target = null
       if (hash === 'dashboard') target = 'dashboard'
       else if (hash === 'generator' || hash === 'input') target = 'input'
@@ -124,17 +133,62 @@ function AppContent() {
       else if (hash === 'hero') target = 'hero'
       else if (hash === 'results') target = resultRef.current ? 'results' : 'dashboard'
 
-      if (target && target !== view) {
-        transitionTo(target)
+      hasInitializedHashRef.current = true
+      if (target && target !== 'hero') {
+        setPendingView(target)
       }
     }
     handleHash()
     window.addEventListener('hashchange', handleHash)
     return () => window.removeEventListener('hashchange', handleHash)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
 
-  // Resync ScrollTrigger when view changes (ScrollSmoother removed:
-  // Club Green plugin requires a paid license and breaks `npm run dev`).
+  // Enforce sign-in strictly once Firebase auth state finishes loading
+  useEffect(() => {
+    if (authLoading) return
+
+    if (!user) {
+      if (PROTECTED_VIEWS.has(view)) {
+        setResult(null)
+        setInputs(null)
+        setAuthNotice('Sign in with GitHub to access your workspace.')
+        setView('hero')
+      } else if (pendingView && PROTECTED_VIEWS.has(pendingView)) {
+        setAuthNotice('Sign in with GitHub to continue.')
+        setView('hero')
+      }
+      return
+    }
+
+    // User just signed in — advance them to their intended page or home
+    if (pendingView && PROTECTED_VIEWS.has(pendingView)) {
+      const dest = pendingView
+      setPendingView(null)
+      setAuthNotice('')
+      transitionTo(dest)
+    } else if (authNotice) {
+      setAuthNotice('')
+    }
+  }, [authLoading, user, view, pendingView]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync URL hash to active view (never overwrite #proof= deep links on mount)
+  useEffect(() => {
+    if (isFirstSyncRef.current) {
+      isFirstSyncRef.current = false
+      return
+    }
+    if (!hasInitializedHashRef.current || authLoading) return
+    const syncHash = (nextView) => {
+      if (nextView === 'loading' || nextView === 'proof') return
+      if (window.location.hash.startsWith('#proof=')) return
+      const target = viewToHash(nextView)
+      if (window.location.hash !== target) {
+        window.history.replaceState(null, '', target)
+      }
+    }
+    syncHash(view)
+  }, [view, authLoading])
+
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
     const id = requestAnimationFrame(() => ScrollTrigger.refresh())
@@ -142,6 +196,12 @@ function AppContent() {
   }, [view])
 
   const handleGenerate = (formInputs) => {
+    if (!user) {
+      setPendingView('input')
+      setAuthNotice('Sign in with GitHub to generate a roadmap.')
+      setView('hero')
+      return
+    }
     setInputs(formInputs)
     setError(null)
     transitionTo('loading')
@@ -149,98 +209,122 @@ function AppContent() {
     ;(async () => {
       try {
         const data = await generateRoadmap(formInputs)
+        try {
+          window.localStorage.removeItem(DRAFT_STORAGE_KEY)
+        } catch {
+          // ignore storage errors
+        }
         const fullResult = {
           ...data,
           timeframe_label: formInputs.timeFrame,
-          // persist the 3 additive wizard inputs so saved roadmaps in the
-          // dashboard can show scoping context (weekly hours etc.)
           growthFocus: formInputs.growthFocus,
           projectPurpose: formInputs.projectPurpose,
           weeklyHours: formInputs.weeklyHours,
         }
         setResult(fullResult)
+        setInputInitialStep(0)
         transitionTo('results')
 
-        // If a user is signed in, automatically save the generated roadmap to Firestore
-        if (user?.uid) {
-          try {
-            const savedId = await saveRoadmap(user.uid, fullResult)
-            if (savedId) {
-              setResult((prev) =>
-                prev && prev.project_title === fullResult.project_title
-                  ? { ...prev, id: savedId }
-                  : prev
-              )
-            }
-          } catch (saveErr) {
-            if (isPermissionDeniedError(saveErr)) {
-              console.warn(
-                'Firestore rules denied saving roadmap:',
-                saveErr.firestoreContext || saveErr.message
-              )
-              setError(formatFirestoreUserMessage(saveErr, 'save your generated roadmap'))
-            } else {
-              console.warn('Could not save roadmap to Firestore:', saveErr)
-            }
+        try {
+          const savedId = await saveRoadmap(user.uid, fullResult)
+          if (savedId) {
+            setResult((prev) =>
+              prev && prev.project_title === fullResult.project_title
+                ? { ...prev, id: savedId }
+                : prev
+            )
+          }
+        } catch (saveErr) {
+          if (isPermissionDeniedError(saveErr)) {
+            console.warn(
+              'Firestore rules denied saving roadmap:',
+              saveErr.firestoreContext || saveErr.message
+            )
+            setError(formatFirestoreUserMessage(saveErr, 'save your generated roadmap'))
+          } else {
+            console.warn('Could not save roadmap to Firestore:', saveErr)
           }
         }
       } catch (err) {
         console.error(err)
-        setError(err.message)
-        transitionTo('input')
+        setError(err?.message || 'Failed to generate roadmap. Please try again.')
+        transitionTo('input', () => setInputInitialStep(4))
       }
     })()
   }
 
   const handleRegenerate = () => inputs && handleGenerate(inputs)
-  const handleAdjust = () => transitionTo('input')
+  const handleAdjust = () => transitionTo('input', () => setInputInitialStep(4))
 
-  // ScrollSmoother wrapper removed with the Club plugin — keep a plain
-  // container so the fixed-position CSS in index.css no longer traps scroll.
+  // While Firebase verifies persisted session, hold on a clean loader (except public proof links)
+  if (authLoading && view !== 'proof') {
+    return (
+      <div className="min-h-screen bg-[#060709] flex items-center justify-center">
+        <div className="flex items-center gap-3 font-mono text-xs text-textMuted">
+          <Loader2 size={16} className="animate-spin text-accent" />
+          <span>Checking session…</span>
+        </div>
+      </div>
+    )
+  }
+
+  // Final render-time guard: never render a protected screen when signed out
+  const effectiveView = !user && PROTECTED_VIEWS.has(view) ? 'hero' : view
+
   return (
     <div className="relative min-h-screen bg-[#060709]">
       <div className="relative z-10">
         <div ref={viewContainerRef} className="w-full">
-          {view === 'hero' && (
+          {effectiveView === 'hero' && (
             <HeroLogin
+              authNotice={authNotice}
+              onDismissNotice={() => setAuthNotice('')}
               onProceed={() => transitionTo('home')}
               onNavigate={(targetView) => transitionTo(targetView)}
-              onGuestUsername={updateGuestUsername}
             />
           )}
-          {view === 'home' && (
+          {effectiveView === 'home' && user && (
             <HomePage
               user={user}
-              guestUsername={guestUsername}
               onOpenDashboard={() => transitionTo('dashboard')}
               onGenerate={() => transitionTo('input')}
               onHome={() => transitionTo('hero')}
             />
           )}
-          {view === 'input' && (
+          {effectiveView === 'input' && user && (
             <InputForm
+              initialStep={inputInitialStep}
               onGenerate={handleGenerate}
               onOpenDashboard={() => transitionTo('dashboard')}
               onBackToHero={() => transitionTo('home')}
             />
           )}
-          {view === 'loading' && inputs && <LoadingState inputs={inputs} />}
-          {view === 'results' && result && (
+          {effectiveView === 'loading' && user && inputs && <LoadingState inputs={inputs} />}
+          {effectiveView === 'results' && user && result && (
             <ResultsScreen
               result={result}
               onRegenerate={handleRegenerate}
               onAdjust={handleAdjust}
               onOpenDashboard={() => transitionTo('dashboard')}
               onBackToHero={() => transitionTo('home')}
+              onRoadmapUpdated={(next) => setResult(next)}
               onVerificationSaved={(verification) => {
                 setResult((prev) => (prev ? { ...prev, verification } : prev))
               }}
             />
           )}
-          {view === 'dashboard' && (
+          {effectiveView === 'proof' && sharedProof && (
+            <SharedProofView
+              proof={sharedProof}
+              onGenerateOwn={() =>
+                user ? transitionTo('input', () => setInputInitialStep(0)) : transitionTo('input')
+              }
+              onOpenDashboard={() => transitionTo('dashboard')}
+            />
+          )}
+          {effectiveView === 'dashboard' && user && (
             <Dashboard
-              guestUsername={guestUsername}
-              onNewRoadmap={() => transitionTo('input')}
+              onNewRoadmap={() => transitionTo('input', () => setInputInitialStep(0))}
               onSelectRoadmap={(selectedRoadmap) => {
                 setResult(selectedRoadmap)
                 transitionTo('results')
@@ -250,8 +334,19 @@ function AppContent() {
           )}
         </div>
         {error && (
-          <div className="fixed bottom-4 right-4 bg-red-950 border border-red-700 text-red-200 text-sm px-4 py-3 rounded-md max-w-sm z-50">
-            {error}
+          <div
+            role="alert"
+            className="fixed bottom-4 right-4 bg-red-950/95 border border-red-700 text-red-200 text-sm px-4 py-3 rounded-md max-w-sm z-50 flex items-start gap-3 shadow-lg"
+          >
+            <span className="flex-1 leading-relaxed">{error}</span>
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => setError(null)}
+              className="text-red-300 hover:text-white transition-colors shrink-0 mt-0.5 cursor-pointer"
+            >
+              <X size={14} />
+            </button>
           </div>
         )}
       </div>
@@ -266,4 +361,3 @@ export default function App() {
     </AuthProvider>
   )
 }
-

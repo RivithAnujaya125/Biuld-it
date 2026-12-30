@@ -143,7 +143,7 @@ function RoadmapBackground({ children, className = '' }) {
 
 export { RoadmapBackground }
 
-function displayNameFor(user, guestUsername) {
+function displayNameFor(user) {
   if (user) {
     return (
       user.reloadUserInfo?.screenName ||
@@ -152,7 +152,7 @@ function displayNameFor(user, guestUsername) {
       'builder'
     )
   }
-  return guestUsername || 'builder'
+  return 'builder'
 }
 
 function SampleRoadmapPreview() {
@@ -256,7 +256,6 @@ function SampleRoadmapPreview() {
 
 export default function HomePage({
   user,
-  guestUsername = '',
   onOpenDashboard,
   onGenerate,
   onHome,
@@ -265,7 +264,7 @@ export default function HomePage({
   const [showStickyNav, setShowStickyNav] = useState(false)
   const [scrollProgress, setScrollProgress] = useState(0)
 
-  const name = displayNameFor(user, guestUsername)
+  const name = displayNameFor(user)
   const firstName = String(name).split(/[^a-zA-Z0-9_]+/)[0] || name
   const handle = `@${name}`
   const initial = (firstName[0] || 'B').toUpperCase()

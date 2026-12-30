@@ -3,17 +3,20 @@ import { useAuth } from '../context/AuthContext'
 
 const TARGET_TITLE = 'build.it'
 
-export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
-  const { user, signInWithGithub, devBypass, setDevBypass } = useAuth()
+export default function HeroLogin({ onProceed, onNavigate, authNotice = '', onDismissNotice }) {
+  const { user, signInWithGithub, signOut } = useAuth()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [githubUsername, setGithubUsername] = useState('')
-  const [isSubmitted, setIsSubmitted] = useState(false)
-  const [isVerifyingGithub, setIsVerifyingGithub] = useState(false)
-  const [isAnimatingOut, setIsAnimatingOut] = useState(false)
+  const [isSigningIn, setIsSigningIn] = useState(false)
   const [typedTitle, setTypedTitle] = useState('')
   const [activeModal, setActiveModal] = useState(null)
 
   const hamburgerRef = useRef(null)
+
+  const signedInUsername =
+    user?.reloadUserInfo?.screenName ||
+    user?.displayName ||
+    user?.email?.split('@')[0] ||
+    'builder'
 
   // Typing effect on mount
   useEffect(() => {
@@ -30,19 +33,6 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
 
     return () => clearInterval(timer)
   }, [])
-
-  // Auto-detect if user is already signed in with GitHub
-  useEffect(() => {
-    if (user) {
-      const username =
-        user.reloadUserInfo?.screenName ||
-        user.displayName ||
-        user.email?.split('@')[0] ||
-        'builder'
-      setGithubUsername(username)
-      setIsSubmitted(true)
-    }
-  }, [user])
 
   // Manage body overflow & resize handler for mobile menu
   useEffect(() => {
@@ -79,110 +69,76 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
     }
   }, [mobileMenuOpen, activeModal])
 
-  const toggleMobileMenu = () => {
-    setMobileMenuOpen((prev) => !prev)
-  }
+  const toggleMobileMenu = () => setMobileMenuOpen((prev) => !prev)
+  const closeMobileMenu = () => setMobileMenuOpen(false)
 
-  const closeMobileMenu = () => {
-    setMobileMenuOpen(false)
+  const requireLoginModal = (label) => {
+    setActiveModal({
+      title: 'SIGN IN REQUIRED',
+      text: `Sign in with your GitHub account to access ${label}. Every roadmap, verification check, and history snapshot is synced securely to your account.`,
+    })
   }
 
   const handleLinkClick = (section) => {
     closeMobileMenu()
     if (section === 'Dashboard') {
-      if (onNavigate) onNavigate('dashboard')
+      if (!user) {
+        requireLoginModal('your Dashboard')
+        return
+      }
+      onNavigate?.('dashboard')
       return
     }
-    if (section === 'Generator' || section === 'Get Started') {
-      if (onProceed) onProceed()
+    if (section === 'Generator') {
+      if (!user) {
+        requireLoginModal('the Roadmap Generator')
+        return
+      }
+      onNavigate?.('input')
+      return
+    }
+    if (section === 'Get Started') {
+      if (user) {
+        onProceed?.()
+      } else {
+        handleProceedGithub()
+      }
       return
     }
     setActiveModal({
       title: section.toUpperCase(),
-      text: 'build.it scopes tailored engineering project roadmaps based on your stack, skill level, and time budget — then verifies real progress against your public GitHub repository.',
+      text: 'build.it scopes tailored engineering project roadmaps based on your stack, skill level, and time budget — then verifies real progress against your public GitHub repository. Sign in with GitHub to save roadmaps and run verifications.',
     })
   }
 
-  const triggerSuccessState = () => {
-    setIsAnimatingOut(true)
-    setTimeout(() => {
-      setIsSubmitted(true)
-      setIsAnimatingOut(false)
-    }, 400)
-  }
-
-  // Verify GitHub username against GitHub API
-  const handleFormSubmit = async (e) => {
-    e.preventDefault()
-    const cleanUsername = githubUsername.trim().replace(/^@/, '')
-    if (!cleanUsername) {
-      setActiveModal({
-        title: 'INVALID USERNAME',
-        text: 'Please enter your GitHub username to continue with build.it.',
-      })
-      return
-    }
-
-    setIsVerifyingGithub(true)
-    try {
-      // Validate GitHub user account exists
-      const res = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, {
-        headers: { Accept: 'application/vnd.github.v3+json', 'User-Agent': 'build-it-verifier' },
-      })
-
-      if (res.status === 404) {
-        setActiveModal({
-          title: 'USER NOT FOUND',
-          text: `GitHub user @${cleanUsername} could not be located. Please verify your username or sign in with GitHub OAuth.`,
-        })
-        setIsVerifyingGithub(false)
-        return
-      }
-
-      onGuestUsername?.(cleanUsername)
-      triggerSuccessState()
-    } catch {
-      onGuestUsername?.(cleanUsername)
-      triggerSuccessState()
-    } finally {
-      setIsVerifyingGithub(false)
-    }
-  }
-
-  // GitHub OAuth Sign-In
+  // Strictly require GitHub OAuth Sign-In
   const handleProceedGithub = async () => {
+    onDismissNotice?.()
     try {
-      setIsVerifyingGithub(true)
-      const loggedUser = await signInWithGithub()
-      const username =
-        loggedUser?.reloadUserInfo?.screenName ||
-        loggedUser?.displayName ||
-        githubUsername.trim() ||
-        'builder'
-      setGithubUsername(username)
-      triggerSuccessState()
+      setIsSigningIn(true)
+      await signInWithGithub()
     } catch (err) {
-      console.warn('GitHub Sign-in cancelled or failed:', err.message)
-      if (githubUsername.trim()) {
-        triggerSuccessState()
-      } else {
-        setActiveModal({
-          title: 'GITHUB AUTHENTICATION',
-          text:
-            err?.message ||
-            'GitHub authentication window closed. You can also enter your GitHub username directly in the input field.',
-        })
-      }
+      console.warn('GitHub Sign-in cancelled or failed:', err?.message)
+      setActiveModal({
+        title: 'GITHUB SIGN-IN REQUIRED',
+        text:
+          err?.message ||
+          'GitHub authentication was cancelled or failed. Sign in with GitHub to access build.it.',
+      })
     } finally {
-      setIsVerifyingGithub(false)
+      setIsSigningIn(false)
     }
   }
 
-  const handleResetForm = () => {
-    setDevBypass(false)
-    onGuestUsername?.('')
-    setIsSubmitted(false)
-    setGithubUsername('')
+  const handleSignOut = async () => {
+    try {
+      await signOut()
+    } catch (err) {
+      setActiveModal({
+        title: 'SIGN OUT ERROR',
+        text: err?.message || 'Could not sign out. Please try again.',
+      })
+    }
   }
 
   return (
@@ -201,7 +157,7 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
       {/* ROW 1: NAVBAR */}
       <header className="navbar">
         <a
-          href="#"
+          href="#hero"
           className="logo"
           onClick={(e) => {
             e.preventDefault()
@@ -240,8 +196,9 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
             type="button"
             className="nav__cta"
             onClick={() => handleLinkClick('Get Started')}
+            disabled={isSigningIn}
           >
-            GET STARTED
+            {user ? 'OPEN APP' : isSigningIn ? 'CONNECTING...' : 'SIGN IN'}
           </button>
 
           <button
@@ -299,11 +256,11 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
           style={{ '--i': 3 }}
           onClick={() => handleLinkClick('Get Started')}
         >
-          GET STARTED
+          {user ? 'OPEN APP' : 'SIGN IN WITH GITHUB'}
         </button>
       </div>
 
-      {/* ROW 2: RIGHT PANEL (SIGN IN / USERNAME ENTRY) */}
+      {/* ROW 2: RIGHT PANEL (MANDATORY GITHUB SIGN-IN) */}
       <main className="hero__body">
         <div className="panel">
           {/* 1) CHIP */}
@@ -318,49 +275,40 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
           {/* 3) TAGLINE */}
           <p className="hero__tagline">SCOPE A REAL PROJECT. PROVE IT WITH CODE.</p>
 
-          {/* 4) FORM OR SUCCESS STATE */}
-          {!isSubmitted ? (
-            <div
-              className={`form-container ${
-                isAnimatingOut ? 'form-container--hidden' : ''
-              }`}
-            >
-              <form className="form" noValidate onSubmit={handleFormSubmit}>
-                <div className="form__field">
-                  <label htmlFor="githubUsernameInput" className="visually-hidden">
-                    GitHub username
-                  </label>
-                  <input
-                    id="githubUsernameInput"
-                    type="text"
-                    className="form__input"
-                    placeholder="GitHub username"
-                    value={githubUsername}
-                    onChange={(e) => setGithubUsername(e.target.value)}
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    disabled={isVerifyingGithub}
-                  />
-                </div>
+          {/* 4) AUTH GATE OR SIGNED-IN STATE */}
+          {!user ? (
+            <div className="form-container">
+              <div className="form">
+                {authNotice && (
+                  <p
+                    role="status"
+                    className="success-msg"
+                    style={{
+                      marginBottom: '6px',
+                      fontSize: '11px',
+                      color: '#fca5a5',
+                      borderLeft: '2px solid #ef4444',
+                      paddingLeft: '10px',
+                    }}
+                  >
+                    {authNotice}
+                  </p>
+                )}
+
+                <p className="success-msg" style={{ fontSize: '12px', marginBottom: '4px' }}>
+                  Account required. Sign in with GitHub to generate roadmaps, save progress, and
+                  verify repositories.
+                </p>
 
                 <button
                   type="button"
-                  className="btn btn--ghost"
-                  onClick={handleProceedGithub}
-                  disabled={isVerifyingGithub}
-                >
-                  {isVerifyingGithub ? 'CONNECTING...' : 'PROCEED USING GITHUB'}
-                </button>
-
-                <button
-                  type="submit"
                   className="btn btn--solid"
-                  disabled={isVerifyingGithub}
+                  onClick={handleProceedGithub}
+                  disabled={isSigningIn}
                 >
-                  {isVerifyingGithub ? 'VERIFYING...' : 'ACCESS'}
+                  {isSigningIn ? 'CONNECTING TO GITHUB...' : 'SIGN IN WITH GITHUB'}
                 </button>
-              </form>
+              </div>
             </div>
           ) : (
             <div className="success-card success-card--visible">
@@ -379,25 +327,20 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
                     strokeLinejoin="round"
                   />
                 </svg>
-                <span>VERIFIED</span>
+                <span>SIGNED IN</span>
               </div>
 
               <h2 className="success-title">READY TO BUILD</h2>
 
               <p className="success-msg">
-                Welcome,{' '}
-                <span className="success-user">@{githubUsername.trim().replace(/^@/, '') || 'builder'}</span>.
-                Your GitHub handle is ready for build.it roadmap scoping and repo verification.
+                Welcome back, <span className="success-user">@{signedInUsername}</span>. Your
+                GitHub account is linked for roadmap scoping and repository verification.
               </p>
 
               <button
                 type="button"
                 className="btn btn--solid"
-                onClick={() => {
-                  const clean = githubUsername.trim().replace(/^@/, '')
-                  if (clean) onGuestUsername?.(clean)
-                  onProceed?.()
-                }}
+                onClick={() => onProceed?.()}
                 style={{ marginTop: '8px' }}
               >
                 CONTINUE TO HOMEPAGE
@@ -406,30 +349,12 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
               <button
                 type="button"
                 className="btn btn--ghost"
-                onClick={handleResetForm}
+                onClick={handleSignOut}
                 style={{ marginTop: '8px' }}
               >
-                ENTER ANOTHER USERNAME
+                SIGN OUT
               </button>
             </div>
-          )}
-          {!isSubmitted && !user && (
-            <button
-              type="button"
-              className="btn btn--ghost"
-              style={{ marginTop: '12px', fontSize: '11px', opacity: 0.85 }}
-              onClick={() => {
-                setDevBypass(true)
-                onProceed?.()
-              }}
-            >
-              SKIP LOGIN — PREVIEW HOMEPAGE
-            </button>
-          )}
-          {devBypass && !user && isSubmitted && (
-            <p className="success-msg" style={{ marginTop: '4px', fontSize: '11px' }}>
-              Preview mode — Firebase auth is bypassed.
-            </p>
           )}
         </div>
       </main>
@@ -445,7 +370,7 @@ export default function HeroLogin({ onProceed, onNavigate, onGuestUsername }) {
               e.preventDefault()
               setActiveModal({
                 title: 'PRIVACY NOTICE',
-                text: 'build.it only reads public repository metadata when you run verification and stores your roadmaps privately under your Firebase account.',
+                text: 'build.it requires GitHub sign-in to keep your roadmaps private under your Firebase account and only reads public repository metadata when you run verification.',
               })
             }}
           >

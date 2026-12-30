@@ -83,6 +83,7 @@ export async function saveRoadmapVerification(userId, roadmapId, verificationDat
         verifiedWith: verificationData.verifiedWith,
         thinkingLevel: verificationData.thinkingLevel,
         verifiedAt: verificationData.verifiedAt || new Date().toISOString(),
+        history: Array.isArray(verificationData.history) ? verificationData.history.slice(0, 8) : undefined,
       }),
       lastVerifiedAt: serverTimestamp(),
     })

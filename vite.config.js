@@ -23,9 +23,17 @@ export default defineConfig(({ mode }) => {
         name: 'api-serverless-routes',
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
-            if (req.url?.startsWith('/api/verify') || req.url?.startsWith('/api/generate')) {
+            if (
+              req.url?.startsWith('/api/verify') ||
+              req.url?.startsWith('/api/generate') ||
+              req.url?.startsWith('/api/milestone')
+            ) {
               try {
-                const route = req.url.startsWith('/api/generate') ? '/api/generate.js' : '/api/verify.js'
+                const route = req.url.startsWith('/api/generate')
+                  ? '/api/generate.js'
+                  : req.url.startsWith('/api/milestone')
+                    ? '/api/milestone.js'
+                    : '/api/verify.js'
                 const { default: handler } = await server.ssrLoadModule(route)
                 return await handler(req, res)
               } catch (err) {

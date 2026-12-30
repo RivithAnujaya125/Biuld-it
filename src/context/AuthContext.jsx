@@ -11,20 +11,16 @@ import { auth, githubProvider, isFirebaseConfigured } from '../lib/firebase'
 const AuthContext = createContext({
   user: null,
   loading: true,
+  isAuthenticated: false,
   isFirebaseConfigured: false,
   signInWithGithub: async () => {},
   signOut: async () => {},
   updateDisplayName: async () => {},
-  // Dev bypass flag so the Welcome homepage can be previewed
-  // without completing Firebase GitHub OAuth.
-  devBypass: false,
-  setDevBypass: () => {},
 })
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [devBypass, setDevBypass] = useState(false)
 
   useEffect(() => {
     if (!auth) {
@@ -41,7 +37,7 @@ export function AuthProvider({ children }) {
   const signInWithGithub = async () => {
     if (!auth || !githubProvider) {
       throw new Error(
-        'GitHub sign-in is not configured yet. Add real VITE_FIREBASE_* values in Settings > Secrets, or continue in guest mode with your GitHub username.'
+        'GitHub sign-in is required and is not configured yet. Set valid VITE_FIREBASE_* values in your environment.'
       )
     }
     try {
@@ -51,7 +47,7 @@ export function AuthProvider({ children }) {
       const code = error?.code || ''
       if (code === 'auth/api-key-not-valid' || code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.') {
         throw new Error(
-          'Firebase API key is invalid. Update VITE_FIREBASE_API_KEY in Settings > Secrets, or continue in guest mode.',
+          'Firebase API key is invalid. Update VITE_FIREBASE_API_KEY in your environment and retry.',
           { cause: error }
         )
       }
@@ -67,7 +63,6 @@ export function AuthProvider({ children }) {
 
   const signOut = async () => {
     try {
-      setDevBypass(false)
       if (auth) await fbSignOut(auth)
     } catch (error) {
       console.error('Error signing out:', error)
@@ -80,7 +75,7 @@ export function AuthProvider({ children }) {
   const updateDisplayName = async (displayName) => {
     const current = auth?.currentUser
     if (!current) {
-      throw new Error('You are signed out. Sign in to update your profile.')
+      throw new Error('You are signed out. Sign in with GitHub to update your profile.')
     }
     const clean = String(displayName ?? '').trim()
     if (!clean) {
@@ -101,12 +96,11 @@ export function AuthProvider({ children }) {
       value={{
         user,
         loading,
+        isAuthenticated: Boolean(user),
         isFirebaseConfigured,
         signInWithGithub,
         signOut,
         updateDisplayName,
-        devBypass,
-        setDevBypass,
       }}
     >
       {children}
@@ -123,4 +117,3 @@ export function useAuth() {
 }
 
 export default AuthContext
-

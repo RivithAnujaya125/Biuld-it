@@ -96,3 +96,24 @@ export function roadmapToMarkdown(roadmap) {
   }
   return lines.join('\n')
 }
+
+export function escapeCsvCell(value) {
+  let str = String(value ?? '')
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`
+  }
+  return str
+}
+
+export function isSafeHttpsUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return false
+  try {
+    const parsed = new URL(value.trim())
+    return parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}

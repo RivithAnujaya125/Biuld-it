@@ -1,7 +1,15 @@
 import Brand from './Brand'
-import { Github } from 'lucide-react'
+import { Github, LogOut } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
 
 export default function AppShell({ onOpenDashboard, children }) {
+  const { user, signOut } = useAuth()
+  const handle =
+    user?.reloadUserInfo?.screenName ||
+    user?.displayName ||
+    user?.email?.split('@')[0] ||
+    ''
+
   return (
     <div className="relative flex min-h-screen flex-col bg-[#060709]">
       <header className="relative z-10 flex h-16 shrink-0 items-center justify-between border-b border-white/10 bg-[#06090f]/65 px-6 backdrop-blur-md sm:px-12">
@@ -11,8 +19,8 @@ export default function AppShell({ onOpenDashboard, children }) {
             v1.0.4
           </span>
         </div>
-        <div className="flex items-center gap-6 text-[13px] text-textMuted">
-          <span className="hidden sm:inline">Documentation</span>
+        <div className="flex items-center gap-4 sm:gap-6 text-[13px] text-textMuted">
+          <span className="hidden md:inline">Documentation</span>
           {onOpenDashboard ? (
             <button
               type="button"
@@ -25,10 +33,29 @@ export default function AppShell({ onOpenDashboard, children }) {
             <span>Dashboard</span>
           )}
           <div className="hidden h-4 w-px bg-white/15 sm:block" />
-          <div className="hidden items-center gap-2 font-mono text-xs sm:flex">
-            <Github size={16} />
-            <span>build-it-labs</span>
-          </div>
+          {user ? (
+            <div className="flex items-center gap-3">
+              <span className="hidden sm:flex items-center gap-1.5 font-mono text-xs text-textPrimary">
+                <Github size={14} className="text-accent" />
+                <span>@{handle || 'builder'}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => signOut()}
+                title="Sign out"
+                aria-label="Sign out"
+                className="flex items-center gap-1.5 rounded-md border border-white/10 px-2.5 py-1 font-mono text-[11px] text-textMuted transition-colors hover:border-white/25 hover:text-textPrimary cursor-pointer"
+              >
+                <LogOut size={12} />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            </div>
+          ) : (
+            <div className="hidden items-center gap-2 font-mono text-xs sm:flex">
+              <Github size={16} />
+              <span>build-it-labs</span>
+            </div>
+          )}
         </div>
       </header>
 

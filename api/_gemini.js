@@ -68,8 +68,17 @@ export async function generateStructuredJson({
         err.statusCode = 502
         throw err
       }
+      const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+      let parsedData
+      try {
+        parsedData = JSON.parse(cleaned)
+      } catch {
+        const err = new Error('Gemini returned malformed JSON. Please retry generation.')
+        err.statusCode = 502
+        throw err
+      }
       return {
-        data: JSON.parse(text),
+        data: parsedData,
         modelUsed: model,
         thinkingLevel: thinkingLevel || 'default',
       }
@@ -84,28 +93,51 @@ export async function generateStructuredJson({
     }
   }
   const err = lastError || new Error('Gemini request failed.')
+  const rawStatus = Number(err?.status || err?.statusCode || err?.response?.status || 0)
   const rawBody = typeof err?.body === 'string' ? err.body : ''
   let detail = ''
+  let reason = ''
   if (rawBody) {
     try {
       const parsed = JSON.parse(rawBody)
-      detail = parsed?.error?.message || parsed?.message || rawBody
+      const root = Array.isArray(parsed) ? parsed[0] : parsed
+      const rpcErr = root?.error || root
+      detail = rpcErr?.message || ''
+      const details = Array.isArray(rpcErr?.details) ? rpcErr.details : []
+      const info = details.find((d) => d?.reason)
+      reason = info?.reason || ''
+      if (!detail) detail = rawBody
     } catch {
       detail = rawBody
     }
   }
+  const finalStatus =
+    rawStatus >= 400 && rawStatus < 600
+      ? rawStatus
+      : reason === 'API_KEY_INVALID'
+        ? 400
+        : 502
+
   console.error('Gemini API failure:', {
     name: err?.name,
-    status: err?.status || err?.statusCode,
-    message: err?.message,
-    detail: detail.slice(0, 500),
+    status: finalStatus,
+    reason: reason || undefined,
+    detail: (detail || err?.message || '').slice(0, 500),
     keyConfigured: Boolean(getGeminiApiKey()),
-    keyLen: (getGeminiApiKey() || '').length,
   })
-  if (detail && /API error occurred/i.test(String(err?.message || ''))) {
-    const cleanErr = new Error(detail)
-    cleanErr.statusCode = err?.status || err?.statusCode || 502
+
+  if (reason === 'API_KEY_INVALID' || /API key not valid/i.test(detail || err?.message || '')) {
+    const cleanErr = new Error(
+      'Server GEMINI_API_KEY is invalid. Update GEMINI_API_KEY in Settings > Secrets and try again.'
+    )
+    cleanErr.statusCode = 400
     throw cleanErr
   }
+  if (detail) {
+    const cleanErr = new Error(detail)
+    cleanErr.statusCode = finalStatus
+    throw cleanErr
+  }
+  err.statusCode = finalStatus
   throw err
 }
